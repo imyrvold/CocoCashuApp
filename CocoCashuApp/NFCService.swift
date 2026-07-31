@@ -176,9 +176,19 @@ extension NFCService: NFCTagReaderSessionDelegate {
                 return
             }
             guard message.length <= capacity else {
-                // Cashu tokens are ~250-450 bytes, so the 144-byte NTAG213 (the
-                // common cheap sticker) never fits — name the sizes that do.
-                completion(.failure(NSError(domain: "NFC", code: -3, userInfo: [NSLocalizedDescriptionKey: "This card holds \(capacity) bytes but the token needs \(message.length). Cashu tokens don't fit an NTAG213 — use an NTAG215 (504 B) or NTAG216 (888 B) card."])))
+                // Token size scales with proof count (≈100 B/proof), so it ranges
+                // from ~250 B (one proof) to ~800+ B (a many-proof amount like 63).
+                // Recommend the smallest standard NTAG that actually fits THIS
+                // token, since even an NTAG215 (≈492 B usable) overflows on large
+                // ones. Above NTAG216, no sticker fits — fall back to QR/copy.
+                let need = message.length
+                let advice: String
+                if need <= 872 {
+                    advice = "Use an NTAG216 (888-byte) card."
+                } else {
+                    advice = "This token is too large for any NTAG card — share it by QR or copy instead."
+                }
+                completion(.failure(NSError(domain: "NFC", code: -3, userInfo: [NSLocalizedDescriptionKey: "This card holds \(capacity) bytes but the token needs \(need). \(advice)"])))
                 return
             }
             tag.writeNDEF(message) { error in
