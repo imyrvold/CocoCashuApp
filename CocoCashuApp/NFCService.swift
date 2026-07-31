@@ -176,7 +176,9 @@ extension NFCService: NFCTagReaderSessionDelegate {
                 return
             }
             guard message.length <= capacity else {
-                completion(.failure(NSError(domain: "NFC", code: -3, userInfo: [NSLocalizedDescriptionKey: "Token is too large for this tag (\(message.length) > \(capacity) bytes). Use a higher-capacity NFC card."])))
+                // Cashu tokens are ~250-450 bytes, so the 144-byte NTAG213 (the
+                // common cheap sticker) never fits — name the sizes that do.
+                completion(.failure(NSError(domain: "NFC", code: -3, userInfo: [NSLocalizedDescriptionKey: "This card holds \(capacity) bytes but the token needs \(message.length). Cashu tokens don't fit an NTAG213 — use an NTAG215 (504 B) or NTAG216 (888 B) card."])))
                 return
             }
             tag.writeNDEF(message) { error in
