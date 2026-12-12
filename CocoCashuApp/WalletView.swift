@@ -572,15 +572,16 @@ struct WalletView: View {
                     }
                 }
 
-                // 2. Select Proofs to Spend from that mint
-                let unspent = wallet.proofsByMint[mint.absoluteString]?.filter { $0.state == .unspent } ?? []
-                
-                // 2. Perform Swap via MintService. Emit V4 (cashuB) — compact for
-                // QR codes and NFC cards; modern wallets read it.
-                let result = try await wallet.manager.mintService.swap(proofs: unspent, amount: amt, mint: mint, tokenVersion: .v4)
-                
+                // 2. Create the token. `createToken` picks and reserves only the
+                // proofs it needs from the repository (not from this view's cached
+                // copy), and handles a refused or lost swap safely: refused or
+                // unreachable releases the inputs, an unknown outcome parks them
+                // for reconciliation. Emit V4 (cashuB) — compact for QR codes and
+                // NFC cards; modern wallets read it.
+                let token = try await wallet.manager.mintService.createToken(amount: amt, from: mint, tokenVersion: .v4)
+
                 await MainActor.run {
-                    self.tokenToShare = result.token // The serialized token string
+                    self.tokenToShare = token
                     self.isProcessingEcash = false
                 }
             } catch {

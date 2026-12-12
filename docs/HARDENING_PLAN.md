@@ -1,0 +1,428 @@
+# CocoCashu hardening plan
+
+Review date: 2026-12-12. Covers the app (`CocoCashuApp`, `main` at `fac0e3f`) and the
+library (`CocoCashuSwift` 0.4.0, `e047f69`).
+
+This plan follows on from `SECURITY_REMEDIATION_PLAN.md` (34 findings, all closed). It
+lists what a fresh review of the current code found. Nothing here has been fixed yet.
+
+## How the review was done
+
+- Two independent read-throughs, one per repository, each reading every source file.
+- The main findings were then re-checked against the code. Items marked **(checked)**
+  were confirmed that way; items marked **(reported)** come from the read-through and
+  were not re-checked line by line.
+- Library: `swift test` passes 41/41; one compiler warning. App: builds; 11 Swift 6
+  concurrency warnings, all in `NFCService.swift`, plus camera-orientation deprecations.
+- Nothing was run against a live mint for this review.
+
+Paths starting `App/` are in `CocoCashuApp/CocoCashuApp/`. Paths starting `Lib/` are in
+`CocoCashuSwift/Sources/`.
+
+## Summary
+
+| Phase | Theme | Items | Do before |
+|---|---|---|---|
+| 1 | Paths that can lose or strand funds | 10 | any release to other users |
+| 2 | Wrong results, hangs and misleading UI | 13 | App Store review |
+| 3 | Release and project configuration | 8 | App Store review |
+| 4 | Tests, structure and upkeep | 9 | ongoing |
+
+The three that matter most:
+
+1. **Send does not use the safe path.** The Send button calls `MintService.swap` with
+   every unspent proof at the mint, and `swap` has none of the reserve / pending /
+   spent handling that `createToken` has (1.1).
+2. **A paid Lightning deposit can be lost.** The mint quote is held only in view state,
+   and polling gives up after 120 seconds (1.2).
+3. **Seed restore stops at index 120.** Every "recoverable by a seed scan" fallback
+   depends on a scan that is capped (1.3).
+
+---
+
+## Progress
+
+**2026-12-12 — first batch, released as library 0.5.0; app pinned to it.**
+
+- Library 0.5.0: typed errors (4.6), mock mint and money-flow
+  tests (4.1, part), unsafe `swap` removed (1.1), restore cap (1.3), melt reply
+  reading (1.5), timeouts (2.1). `swift test`: 59 passing.
+- Also fixed, found while writing the tests: every elliptic-curve call built and
+  destroyed its own secp256k1 context. One shared context is used now
+  (`Lib/CocoCashuCore/Core/EC.swift`). The 41 earlier tests went from 17.4 s to 0.09 s,
+  with all NUT vectors still passing.
+- App: the Send button calls `createToken` (1.1); pin moved to 0.5.0 and the app
+  builds against it. Not yet run on a device or against a live mint.
+- `FakeMint` can reproduce 2.5 (too few blank outputs for melt change); no fix or test
+  for that yet.
+
+---
+
+## Phase 1 — Paths that can lose or strand funds
+
+### 1.1 Send uses the unprotected `swap` with the whole mint balance (checked)
+- [x] Done (2026-12-12, library 0.5.0). Send calls `createToken`; `swap` removed; `CashuManager.send` now delegates to `createToken`. Tests: `testSendSubmitsOnlyTheInputsItNeeds`, `testSendWithLostReplyParksInputsThenRecovers`.
+- **Where:** `App/WalletView.swift:576-580`; `Lib/CocoCashuCore/Services/MintService.swift:348-400`.
+- **Problem:** `createToken()` in the app passes all unspent proofs for the mint to
+  `swap`. `swap` does not reserve them and has no error handling around the request. If
+  the response is lost after the mint ran the swap, the inputs stay "unspent" locally
+  but are spent at the mint; the token and change exist nowhere. Later sends and
+  payments at that mint fail with "already spent". Fees are also charged on every proof.
+- **Fix:** call `mintService.createToken(amount:from:tokenVersion: .v4)` from the Send
+  button. Remove `swap`, or rewrite it on the same three phases. Remove
+  `CashuManager.send` (`Lib/CocoCashuCore/Core/CashuManager.swift:62-104`), which
+  releases inputs on any error and has no callers.
+- **Done when:** a send with the response dropped leaves the inputs pending, not
+  unspent, and a test with a mock mint covers it.
+
+### 1.2 The Lightning deposit quote is never saved (checked)
+- [ ] Not started
+- **Where:** `App/WalletView.swift:245-309`; `Lib/CocoCashuUI/MintCoordinator.swift:22-37`;
+  `Lib/CocoCashuUI/CashuWalletFactory.swift:21` (`InMemoryQuoteRepository`).
+- **Problem:** the quote ID, invoice and amount live in `@State`. `pollUntilPaid` stops
+  after 120 seconds and throws on the first network error. If the user pays from another
+  app and returns late, or the app is killed, the quote ID is gone. Nothing was signed,
+  so a seed scan cannot find the sats.
+- **Fix:** add a file-backed `QuoteRepository`. Save the quote before showing the
+  invoice. Re-check unissued quotes at launch and on foreground, and show them as
+  "pending deposits". Tie each poll task to its invoice.
+- **Done when:** paying an invoice, killing the app and relaunching mints the tokens.
+
+### 1.3 Seed restore is capped at index 120 and can stop at 60 (checked)
+- [x] Done (2026-12-12, library 0.5.0). Cap removed (anti-hang bound of 100,000 indices); a batch is empty only when the mint signed nothing in it. Test: `testRestoreScansPastSpentStretchesAndOldIndexCap`, which fails against the old code (0 of 30 found, counter at 60).
+- **Where:** `Lib/CocoCashuCore/Services/WalletRestorationService.swift:56-57, 123-132`.
+- **Problem:** `if currentIndex > 100 { break }` ends every keyset scan at index 119. A
+  batch whose proofs are all spent counts as empty, so three such batches end the scan
+  early. A wallet that has used more indices restores only part of its funds, and the
+  counter is advanced too little, so new secrets collide with ones the mint has signed.
+- **Fix:** remove the cap. Count a batch as empty only when the mint returns no
+  signatures for it.
+- **Done when:** a test restores a wallet with proofs beyond index 300, including runs
+  of spent proofs.
+
+### 1.4 Deposit minting: a lost response is not recovered, and the "already signed" branch can record a false success (reported)
+- [ ] Not started
+- **Where:** `Lib/CocoCashuUI/MintCoordinator.swift:66-124`.
+- **Problem:** if the mint signs but the response is lost, a retry uses new indices and
+  the mint answers "quote already issued". The branch for error 10002 fetches old
+  signatures and pairs them by position with no DLEQ check; a reordered reply would be
+  stored as balance and logged as "Minted via Lightning".
+- **Fix:** keep the same outputs across retries, and restore them by matching the echoed
+  `B_`. On 10002, retry with fresh indices as `receive()` does.
+- **Done when:** a mock-mint test drops the mint response and the retry yields the proofs.
+
+### 1.5 An unrecognised melt reply is treated as "not paid" (checked)
+- [x] Done (2026-12-12, library 0.5.0). Test: `testMeltReplyIsOnlyUnpaidWhenItSaysSo`.
+- **Where:** `Lib/CocoCashuCore/Network/RealMintAPI.swift:161-170, 344-351`.
+- **Problem:** any reply that is not PAID or PENDING throws `meltUnpaid`, and `spend`
+  then releases the inputs. A reply with a missing or unknown state after the mint took
+  the inputs would make spent proofs spendable again.
+- **Fix:** throw `meltUnpaid` only on an explicit `UNPAID` or `paid: false`. Treat
+  everything else as pending.
+
+### 1.6 Scanning a payment request spends at once, with no confirmation (checked)
+- [ ] Not started
+- **Where:** `App/WalletView.swift:626-629, 670-694`.
+- **Problem:** in the Receive sheet, any `creqA…` string is paid immediately for the
+  amount it names. No amount or mint is shown first, and the button reads "Claim Token".
+- **Fix:** show amount, mint and description, and require a "Pay" tap. Pass
+  `tokenVersion: .v4` to match Send.
+
+### 1.7 Proof selection can race, and state changes are unconditional (checked)
+- [ ] Not started
+- **Where:** `Lib/CocoCashuCore/Services/ProofService.swift:20-32, 92-95`;
+  `Lib/CocoCashuCore/Repositories/ProofStore.swift:29, 64-81`.
+- **Problem:** `reserve` fetches and then reserves across two awaits, so two operations
+  can pick the same proofs. `unreserve` sets "unspent" whatever the current state, so it
+  can revive a spent proof. `insertMany` revives spent proofs during a restore.
+- **Fix:** one atomic select-and-reserve method in the repository. Allow only
+  reserved → unspent, and never move a proof out of spent.
+
+### 1.8 Wallet files load fail-open and write errors are ignored (checked)
+- [ ] Not started
+- **Where:** `Lib/CocoCashuCore/Repositories/InMemoryRepositories.swift:44-57, 74-82, 197-205`.
+- **Problem:** an unreadable `proofs.json` loads as an empty wallet and is then
+  overwritten. An unreadable `counters.json` resets counters to zero, which leads to
+  secret reuse. `persist()` uses `try?`, so a failed write is never reported.
+- **Fix:** treat only "file not found" as empty. Otherwise stop, keep the bad file, and
+  tell the user. Propagate write errors.
+
+### 1.9 A second window builds a second wallet over the same files (checked)
+- [ ] Not started
+- **Where:** `App/CocoCashuAppApp.swift:25-28`; multiple scenes enabled in the project.
+- **Problem:** `.task` runs per scene with no "already built" guard. On iPad a second
+  window creates a second set of repositories on the same files; whichever writes last
+  erases the other's changes, and both can issue the same counter values.
+- **Fix:** build the wallet once. Turn off multiple-scene support.
+
+### 1.10 An unshared token is lost on overwrite or app kill (reported)
+- [ ] Not started
+- **Where:** `App/WalletView.swift:28, 583, 683`. Carried over as L8 in the earlier plan.
+- **Problem:** the created token lives only in `tokenToShare`. Paying a payment request
+  replaces it without warning; an app kill loses it.
+- **Fix:** store outgoing tokens in a protected file until marked shared or reclaimed.
+  Refuse to create a new one while one is outstanding.
+
+---
+
+## Phase 2 — Wrong results, hangs and misleading UI
+
+### 2.1 Every request waits 120 seconds (checked)
+- [x] Done (2026-12-12, library 0.5.0). 15 seconds by default, 120 for the melt request; connection failures surface as `mintUnreachable`.
+- **Where:** `Lib/CocoCashuCore/Network/RealMintAPI.swift:418, 438`.
+- **Problem:** the 120-second timeout meant for Lightning payments applies to all
+  requests. With cashu.cz unreachable on 2026-12-12, Send showed only a spinner.
+- **Fix:** about 15 seconds by default; keep 120 for the melt request only. Map
+  connection failures to a clear "mint unreachable" error.
+
+### 2.2 Pending proofs are only reconciled at launch, and their outputs are not recovered (checked in part)
+- [ ] Partly done (2026-12-12): inputs are released when the mint refused or was never reached (send and melt). Still open: recording submitted operations, restoring outputs when inputs turn out spent, and the one-bad-proof guard.
+- **Where:** `Lib/CocoCashuCore/Services/MintService.swift:218-248, 303-308`.
+- **Problem:** `createToken` parks inputs as pending on every error, including ones
+  where nothing left the device, so an offline attempt hides funds until relaunch.
+  When reconciliation finds the inputs spent, the change and token proofs are not
+  restored. One proof with a non-UTF-8 secret blocks reconciliation for the whole mint
+  (`guard dtos.count == pending.count`).
+- **Fix:** release inputs when the request never left the device or the mint rejected
+  it outright. Record each submitted operation (keyset, counter range, quote ID) and
+  restore that range when the inputs turn out spent. Skip bad proofs one at a time.
+
+### 2.3 Signatures can be dropped without an error (reported)
+- [ ] Not started
+- **Where:** `Lib/CocoCashuCore/Engines/CocoBlindingEngine.swift:223-273`;
+  `Lib/CocoCashuUI/MintCoordinator.swift:113-121, 183-190`.
+- **Problem:** `unblind` skips a bad signature and carries on. Receive and deposit store
+  whatever is left and log the full amount. A DLEQ proof that is present but not valid
+  hex is skipped, not rejected.
+- **Fix:** throw when any signature is rejected, and check signed amounts against the
+  requested ones (melt change excepted).
+
+### 2.4 Units are ignored (reported)
+- [ ] Not started
+- **Where:** `Lib/CocoCashuCore/Network/RealMintAPI.swift:539-547, 579, 850-875`;
+  `Lib/CocoCashuUI/MintCoordinator.swift:268-326`.
+- **Problem:** the first keyset is used whatever its unit, and V3 tokens are not
+  unit-checked. On a mint with sat and usd keysets, usd proofs could be stored as sats.
+- **Fix:** decode `unit`, choose the active sat keyset, and reject non-sat tokens.
+
+### 2.5 Melt change outputs do not follow NUT-08 (reported)
+- [ ] Not started
+- **Where:** `Lib/CocoCashuCore/Services/MintService.swift:113-116`.
+- **Problem:** the number of blank outputs is taken from the estimated change. If the
+  real fee is lower, the mint may need more outputs than it was given and the excess is
+  lost. Input fees are not included in the reserve.
+- **Fix:** send `max(1, ceil(log2(totalInput − amount)))` blank outputs and include
+  input fees. Confirm the loss against a real mint first; the size is unverified.
+
+### 2.6 The same mint under two spellings is double-counted (reported)
+- [ ] Not started
+- **Where:** `Lib/CocoCashuUI/ObservableWallet.swift:34-37, 66-70`;
+  `Lib/CocoCashuCore/Repositories/ProofStore.swift:13-16`.
+- **Fix:** normalise mint URLs once when they enter the wallet and key everything by
+  that form.
+
+### 2.7 Crashes from untrusted values (checked for the fee case)
+- [ ] Not started
+- **Where:** `Lib/CocoCashuCore/Models/Types.swift:125-129`;
+  `Lib/CocoCashuCore/Engines/CocoBlindingEngine.swift:40-46`;
+  `Lib/CocoCashuCore/Services/MintService.swift:105`.
+- **Problem:** `calculateFee` multiplies unchecked, so a mint serving a huge
+  `input_fee_ppk` crashes the app on receive. `planOutputs` uses `precondition`.
+- **Fix:** overflow-checked arithmetic, a cap on the fee rate, and thrown errors.
+
+### 2.8 The Pay scanner rejects `lightning:` codes (checked)
+- [ ] Not started
+- **Where:** `App/MeltView.swift:97-99, 170-172`.
+- **Problem:** only Paste strips the `lightning:` prefix. Most wallets' invoice QR codes
+  carry it, including this app's own, so scanning shows "Could not detect amount".
+- **Fix:** normalise the invoice in one place for scan, paste and typing.
+
+### 2.9 The Pay sheet can be closed mid-payment (reported)
+- [ ] Not started
+- **Where:** `App/MeltView.swift:77-93, 113-155`.
+- **Problem:** a payment can take over three minutes with only a small spinner. Closing
+  the sheet hides the outcome. After a pending result the Pay button is live again. The
+  quoted fee is never shown (carried over from the earlier plan).
+- **Fix:** block dismissal while processing, show progress, lock the form after
+  pending, show the fee before Pay, and report the result on the main screen. Show
+  pending payments as pending in History (`App/WalletView.swift:809-819`).
+
+### 2.10 "I've paid – Refresh" can start a second mint for the same quote (checked)
+- [ ] Not started
+- **Where:** `App/WalletView.swift:218-220, 283`.
+- **Fix:** disable while polling; one task per invoice; keep the amount with the quote.
+  Fold into 1.2.
+
+### 2.11 A stale mint choice makes every Send fail (checked)
+- [ ] Not started
+- **Where:** `App/WalletView.swift:41, 399, 553-566`.
+- **Problem:** `selectedMintURL` is never reset, and the picker hides when only one mint
+  has funds. After emptying the chosen mint, Send fails until restart.
+- **Fix:** reset the choice after a send and when the mint leaves the balance list.
+
+### 2.12 Tokens from unknown mints are accepted silently (reported)
+- [ ] Not started
+- **Where:** `App/WalletView.swift:634-644`.
+- **Fix:** when a token names a mint the wallet has not used, show the host and ask
+  before swapping. Always show the per-mint breakdown.
+
+### 2.13 The privacy cover does not cover sheets (checked that the cover is a root overlay)
+- [ ] Not started
+- **Where:** `App/CocoCashuAppApp.swift:33-43`.
+- **Problem:** sheets sit above the root overlay, so the app-switcher snapshot can show
+  a token QR or a typed seed phrase. The earlier plan lists this as fixed (M2).
+- **Fix:** put the cover in its own top-level window, or inside every sheet. Confirm on
+  a device.
+
+---
+
+## Phase 3 — Release and project configuration
+
+### 3.1 Destructive actions need stronger guards, and `exit(0)` should go (checked for `exit(0)`)
+- [ ] Not started
+- **Where:** `App/BackupView.swift:150-209`; `App/ImportWalletView.swift:78-100`.
+- **Problem:** Reset, Clear Balance and Import need two taps and no Face ID. Clear
+  Balance is labelled "(safe)". All three end in `exit(0)`, which App Review can reject.
+- **Fix:** require device authentication, show the balance at stake, rebuild the wallet
+  in-process, and run the scan automatically after import.
+
+### 3.2 Pin the library exactly and remove duplicate product references (checked)
+- [ ] Not started
+- **Where:** `CocoCashuApp.xcodeproj/project.pbxproj:11-18, 67-76, 136-145, 683-686`.
+- **Problem:** the requirement is "up to next major from 0.1.0", which allows any 0.x;
+  only `Package.resolved` holds 0.4.0. Each library product is listed four times.
+- **Fix:** exact version, and one reference per product.
+
+### 3.3 App Store metadata (checked that the keys are absent)
+- [ ] Not started
+- Add `ITSAppUsesNonExemptEncryption` after deciding the export-compliance answer.
+- Add a display name; the home screen currently shows "CocoCashuApp".
+- Correct the camera text, which mentions only Lightning invoices.
+- Add a minimal `PrivacyInfo.xcprivacy`.
+- Automate the build number (`CURRENT_PROJECT_VERSION` is fixed at 1).
+
+### 3.4 Deployment target and leftover settings (checked)
+- [ ] Not started
+- `IPHONEOS_DEPLOYMENT_TARGET = 26.0`, while the library needs iOS 17. Decide the real
+  minimum.
+- Two team IDs: the app target uses `NJVCTU6K2V`, the project and test targets
+  `6LM876PP9X`.
+- `TARGETED_DEVICE_FAMILY = "1,2,7"` and macOS/visionOS settings remain on an iOS-only
+  target; `#if os(macOS)` branches no longer compile.
+- `README.md` ships inside the app bundle and is out of date.
+- The uploaded build was made with an Xcode beta; a review submission needs a release
+  Xcode.
+
+### 3.5 NFC service (checked for the warnings)
+- [ ] Not started
+- **Where:** `App/NFCService.swift`.
+- 11 Swift 6 concurrency warnings; two are errors in Swift 6 mode.
+- Session bookkeeping: a late callback can clear a newer session; read/write mode is
+  read from mutable state at detect time; a written token is not read back.
+- Write results are not shown on the token screen (`App/WalletView.swift:318-385`).
+- Reading an Android wallet acting as a tag may no longer work after the move to
+  `NFCTagReaderSession` (needs AIDs in Info.plist). Unverified; needs a device test.
+- The card write/read round trip is still untested on hardware.
+
+### 3.6 Launch failure is a crash (reported)
+- [ ] Not started
+- **Where:** `App/CashuBootstrap.swift:16-23`.
+- **Fix:** replace `fatalError` on a keychain read failure with a "wallet locked or
+  unreadable — retry" screen.
+
+### 3.7 Scanner and input handling (reported)
+- [ ] Not started
+- No message or Settings link when camera access is denied; no Cancel button
+  (`App/QRScannerView.swift:84-93`).
+- Amount fields accept "0" and "-5" and then do nothing; Send lacks the number pad.
+- A pasted `cashu:` link fails although a scanned one works (`App/WalletView.swift:602`).
+- The scan alert is titled "Scan Complete" on errors (`App/BackupView.swift:248-271`).
+
+### 3.8 Default mint is a single point of failure (checked)
+- [ ] Not started
+- **Where:** `App/CashuBootstrap.swift:12`.
+- **Problem:** `https://cashu.cz` is compiled in and is the only mint deposits can use.
+  There is no screen to add or choose a mint.
+- **Fix:** a mint management screen, with the default as a starting value only.
+
+---
+
+## Phase 4 — Tests, structure and upkeep
+
+### 4.1 Mock mint and money-flow tests
+- [ ] Partly done (2026-12-12): `FakeMint` (real signing keys, spent tracking, restore, fault injection) and 18 tests for send, pay, restore and error classification. Still open: receive and deposit (`MintCoordinator` has no test target), reserve races, `unblind` edge cases.
+- No mock `MintAPI` exists, so `spend`, `createToken`, `reconcilePending`, receive,
+  deposit and the restore loop have no tests. Build the mock first; items 1.1–1.5,
+  1.7 and 2.2–2.5 each need a test on it.
+
+### 4.2 App tests
+- [ ] Not started
+- Both app test targets hold only Xcode templates. The UI tests launch the real app,
+  create a real seed and contact live mints. Add a launch argument for a mock wallet.
+
+### 4.3 Continuous integration
+- [ ] Not started
+- Neither repository has CI. Run `swift test` on the library and an app build on push.
+
+### 4.4 Split `WalletView.swift`
+- [ ] Not started
+- 829 lines, 22 state properties, five flows. Split into deposit, send and receive
+  sheets with their own state; Send and Receive currently share one error and one
+  processing flag. Merge the duplicated helpers (QR generation, copy with expiry,
+  `cashu:` / `lightning:` stripping, amount parsing).
+
+### 4.5 Remove dead and misleading code
+- [ ] Partly done (2026-12-12): `ProofService.spend` and `MintService.swap` removed. The rest is open.
+- `ProofService.spend` (`Lib/CocoCashuCore/Services/ProofService.swift:63-85`) is public
+  and fabricates a change proof with an empty secret. No callers; remove first.
+- Legacy invoice-only mint path, unused DTOs and helpers in `RealMintAPI.swift`, unused
+  types (`Blinder`, `CounterService`, `QuoteService` until 1.2 uses it), empty files.
+- `App/RestoreView.swift` is unreferenced and has the old unsafe behaviour.
+- Leftover "FIX:" and "rest of the function remains the same" comments.
+
+### 4.6 Typed errors
+- [x] Done (2026-12-12, library 0.5.0). New cases `mintRejected(status:code:detail:)`, `mintUnreachable`, `noResponse`, `insecureMint`; `provesRequestNotExecuted` and `mintErrorCode` on any `Error`. Tests: `testHTTPErrorsAreClassified`, `testTransportErrorsAreClassified`.
+- Mint rejections and transport failures are both `CashuError.network(String)`, and code
+  matches on substrings such as "10002". Separate "mint said no" from "no answer"; 1.1,
+  1.5 and 2.2 depend on telling them apart.
+
+### 4.7 Dependencies
+- [ ] Not started
+- `secp256k1.swift` is pinned at 0.2.0; upstream is at 0.25.1. `BIP39` is pinned at
+  1.0.1 because 1.0.2 changed its API. Plan an upgrade behind the existing vectors.
+
+### 4.8 Carried over from the earlier plan
+- [ ] Not started
+- DLEQ check on received tokens, and a decision on requiring DLEQ.
+- Version-01 keyset ID verification and keyset pinning; the keyset cache is keyed by
+  mint only.
+- App-launch lock. Certificate pinning. Data Protection entitlement.
+- Live test of melt and swap failure paths with induced timeouts.
+
+### 4.9 Documentation, localisation, accessibility
+- [ ] Not started
+- `SECURITY_REMEDIATION_PLAN.md` still describes the NDEF entitlement and
+  `NFCNDEFReaderSession`, shows M8 unticked beside "34/34", and lists M2 and M3 as fixed
+  where 2.13 and the `requestTokens` mint parameter say otherwise.
+- No string catalog; UI logic keys on English text (`hasPrefix("Error")`).
+- Missing accessibility labels on the settings button and the invoice QR.
+
+---
+
+## Suggested order
+
+1. **4.1 and 4.6 first**, since most Phase 1 fixes need a mock mint and typed errors to
+   be testable.
+2. **1.1, 1.3, 1.5, 2.1** as library release 0.5.0, with the app switched to
+   `createToken`.
+3. **1.2, 1.4, 2.10** together (deposit quotes), then **1.6–1.10**.
+4. Phase 2, then Phase 3 before submitting for review.
+
+## Judged sound
+
+NUT-13 derivation and `HDKey`; `hash_to_curve`; DLEQ maths for well-formed proofs;
+version-00 keyset ID validation; counter reservation (persisted before any request);
+the three-phase structure of `createToken` and `spend`; the CBOR decoder's bounds;
+V4 token encoding; BOLT11 amount parsing; keychain handling; HTTPS enforcement; the
+seed reveal gate and pasteboard expiry; the claim re-entrancy guard; BC-UR frame
+accumulation.

@@ -40,6 +40,7 @@
 		F687B9682EA3EE83009B1492 /* CocoCashuApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CocoCashuApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F687B9752EA3EE84009B1492 /* CocoCashuAppTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CocoCashuAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F687B97F2EA3EE84009B1492 /* CocoCashuAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CocoCashuAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F690D50830CDA450002D59B8 /* HARDENING_PLAN.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = HARDENING_PLAN.md; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -96,6 +97,7 @@
 		F687B95F2EA3EE83009B1492 = {
 			isa = PBXGroup;
 			children = (
+				F690D50930CDA450002D59B8 /* docs */,
 				F617F7812EFD3D27000B350E /* README.md */,
 				F687B96A2EA3EE83009B1492 /* CocoCashuApp */,
 				F687B9782EA3EE84009B1492 /* CocoCashuAppTests */,
@@ -112,6 +114,14 @@
 				F687B97F2EA3EE84009B1492 /* CocoCashuAppUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		F690D50930CDA450002D59B8 /* docs */ = {
+			isa = PBXGroup;
+			children = (
+				F690D50830CDA450002D59B8 /* HARDENING_PLAN.md */,
+			);
+			path = docs;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
