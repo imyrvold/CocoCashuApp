@@ -85,6 +85,18 @@ The three that matter most:
 - Still fail-open, by choice: the mint registry and history files (losing them costs
   no money; the registry is rebuilt from stored proofs).
 
+**2026-12-19 — fifth batch (rest of 1.10), released as library 0.8.0; app pinned to it. Phase 1 is complete.**
+
+- Library: `OutgoingToken`, `OutgoingTokenRepository` (file-backed, fails closed);
+  `createToken` saves the token before returning and still returns it if the save
+  fails; if the token cannot be serialised after the swap, its proofs stay in the
+  wallet. Importing a seed keeps unshared tokens; a full reset removes them.
+  `swift test`: 95 passing.
+- App: "Unshared token" row on the home screen; the Send sheet's Done offers
+  "I've Shared It", "Take It Back Into My Wallet" and "Keep for Later".
+- Known limit: taking a token back is an ordinary receive, so a lost reply during it
+  is covered by 2.2 (restore scan), not by this item.
+
 ---
 
 ## Phase 1 — Paths that can lose or strand funds
@@ -185,7 +197,7 @@ The three that matter most:
 - **Fix:** build the wallet once. Turn off multiple-scene support.
 
 ### 1.10 An unshared token is lost on overwrite or app kill (reported)
-- [ ] Partly done (2026-12-19): paying a payment request is refused while an unshared token is held, so it can no longer be overwritten. Still open: saving outgoing tokens to disk so an app kill does not lose one.
+- [x] Done (2026-12-19, library 0.8.0). `createToken` writes the token to `outgoing-tokens.json` (protected, fails closed) before it returns. The app shows a saved token again after a relaunch, on the home screen and in Send, until it is marked as shared or taken back into the wallet; no new token can be created or payment request paid while one is outstanding. Tests: `testCreatedTokenIsOnDiskWhenCreateTokenReturns`, `testTokenIsStillReturnedWhenItCannotBeSaved`, `testNoTokenIsSavedWhenTheSwapFails`.
 - **Where:** `App/WalletView.swift:28, 583, 683`. Carried over as L8 in the earlier plan.
 - **Problem:** the created token lives only in `tokenToShare`. Paying a payment request
   replaces it without warning; an app kill loses it.

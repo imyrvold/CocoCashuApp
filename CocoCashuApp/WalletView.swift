@@ -30,7 +30,9 @@ struct WalletView: View {
     // Ecash State
     @State private var showSendSheet = false
     @State private var showReceiveSheet = false
-    @State private var tokenToShare: String? = nil
+    // A created token that could not be written to disk. Normally nil: tokens
+    // are saved by the library and read back through `wallet.outgoingTokens`.
+    @State private var unsavedToken: String? = nil
     @State private var tokenInput = ""
     @State private var ecashError: String? = nil
     @State private var isProcessingEcash = false
@@ -58,6 +60,14 @@ struct WalletView: View {
     @State private var showingMelt = false
     @State private var showBackup = false
     
+    /// The saved token still waiting to be handed over, if any. It survives the
+    /// sheet being closed and the app being closed.
+    private var outstandingToken: OutgoingToken? { wallet.outgoingTokens.first }
+
+    /// What the Send sheet shows instead of the amount form. While this is set no
+    /// new token can be created, so one token is dealt with at a time.
+    private var tokenToShare: String? { outstandingToken?.token ?? unsavedToken }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 24) {
@@ -131,6 +141,31 @@ struct WalletView: View {
                 }
                 .padding(.horizontal)
                 
+                // MARK: - Token not yet handed over
+                if tokenToShare != nil {
+                    Button {
+                        showSendSheet = true
+                    } label: {
+                        HStack {
+                            Image(systemName: "paperplane.circle.fill")
+                                .foregroundStyle(.orange)
+                            VStack(alignment: .leading) {
+                                Text(outstandingToken.map { "Unshared token: \($0.amount) sats" } ?? "Unshared token")
+                                    .font(.body.weight(.medium))
+                                Text("Tap to show it, mark it as shared, or take it back")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal)
+                }
+
                 // MARK: - Deposits in progress
                 if !wallet.openDeposits.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -428,6 +463,17 @@ struct WalletView: View {
                 // Result State
                 Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.green)
                 Text("Token Created!").font(.headline)
+                if let record = outstandingToken {
+                    Text("\(record.amount) sats · \(record.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    // Could not be written to disk: it exists only on this screen.
+                    Text("This token could not be saved on the device. Share it or take it back before closing the app.")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                }
 
                 // QR is the iPhone-to-iPhone hand-off: the recipient scans it
                 // with their wallet camera. Static when compact (V4/cashuB
@@ -474,23 +520,33 @@ struct WalletView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 
+                if isProcessingEcash { ProgressView() }
+                if let err = ecashError {
+                    Text(err).foregroundStyle(.red).font(.caption).multilineTextAlignment(.center)
+                }
+
                 Button("Done") {
                     // The token string is the ONLY handle on money already swapped
                     // away at the mint — never discard it silently.
                     showDiscardTokenConfirm = true
                 }
+                .disabled(isProcessingEcash)
                 .confirmationDialog(
-                    "Discard this token?",
+                    "Finished with this token?",
                     isPresented: $showDiscardTokenConfirm,
                     titleVisibility: .visible
                 ) {
-                    Button("I've shared it — Done", role: .destructive) {
-                        tokenToShare = nil
+                    Button("I've Shared It", role: .destructive) {
+                        forgetToken(token)
+                    }
+                    Button("Take It Back Into My Wallet") {
+                        takeBackToken(token)
+                    }
+                    Button("Keep for Later", role: .cancel) {
                         showSendSheet = false
                     }
-                    Button("Keep Showing", role: .cancel) { }
                 } message: {
-                    Text("Make sure you have copied or shared the token. Once dismissed, recovering unclaimed funds requires a full seed scan.")
+                    Text("The token stays saved in the wallet until you mark it as shared or take it back. Only mark it as shared once the recipient has it: after that the wallet no longer keeps a copy.")
                 }
             } else {
                 // Input State
@@ -766,8 +822,9 @@ struct WalletView: View {
                 // NFC cards; modern wallets read it.
                 let token = try await wallet.manager.mintService.createToken(amount: amt, from: mint, tokenVersion: .v4)
 
+                await showCreatedToken(token)
                 await MainActor.run {
-                    self.tokenToShare = token
+                    self.sendAmountString = ""
                     self.isProcessingEcash = false
                 }
             } catch {
@@ -779,6 +836,67 @@ struct WalletView: View {
         }
     }
     
+    /// Make a just-created token the one the Send sheet shows. The library has
+    /// already saved it; if that save failed it is held in memory instead, so it
+    /// is shown either way.
+    private func showCreatedToken(_ token: String) async {
+        await wallet.refreshOutgoingTokens()
+        if !wallet.outgoingTokens.contains(where: { $0.token == token }) {
+            unsavedToken = token
+        }
+    }
+
+    /// The user confirmed the token was handed over: stop keeping it.
+    private func forgetToken(_ token: String) {
+        Task {
+            do {
+                if let record = wallet.outgoingTokens.first(where: { $0.token == token }) {
+                    try await wallet.manager.mintService.removeOutgoingToken(id: record.id)
+                    await wallet.refreshOutgoingTokens()
+                }
+                if unsavedToken == token { unsavedToken = nil }
+                ecashError = nil
+                if tokenToShare == nil { showSendSheet = false }
+            } catch {
+                ecashError = "The token could not be removed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Redeem our own token back into the wallet, for a token that was never
+    /// handed over. The saved copy is only removed once the mint has answered.
+    private func takeBackToken(_ token: String) {
+        guard !isProcessingEcash else { return }
+        isProcessingEcash = true
+        ecashError = nil
+
+        Task {
+            let manager = wallet.manager
+            let flow = MintCoordinator(manager: manager, api: RealMintAPI(baseURL: activeMint), blinding: manager.blinding)
+            var message: String?
+            do {
+                try await flow.receive(token: token)
+            } catch where error.mintErrorCode == 11001 {
+                // Already redeemed: the saved copy is worth nothing any more.
+                message = "The mint says this token has already been claimed, so it has been removed. If nobody else had it, run a restore scan from Settings to recover the funds."
+            } catch {
+                // Unknown outcome or refused for another reason: keep the token.
+                ecashError = error.localizedDescription
+                isProcessingEcash = false
+                return
+            }
+
+            if let record = wallet.outgoingTokens.first(where: { $0.token == token }) {
+                try? await manager.mintService.removeOutgoingToken(id: record.id)
+                await wallet.refreshOutgoingTokens()
+            }
+            if unsavedToken == token { unsavedToken = nil }
+            isProcessingEcash = false
+            ecashError = message
+            if message == nil, tokenToShare == nil { showSendSheet = false }
+        }
+    }
+
     private func claimToken() {
         // Re-entrancy guard: the QR scanner and NFC callbacks call this directly
         // (bypassing the button's disabled state), so a rapid double-fire could
@@ -877,12 +995,12 @@ struct WalletView: View {
         Task {
             do {
                 let token = try await wallet.manager.fulfillPaymentRequest(request, tokenVersion: .v4)
+                await showCreatedToken(token)
                 await MainActor.run {
                     self.isProcessingEcash = false
                     self.pendingRequest = nil
                     self.tokenInput = ""
-                    // Hand the fulfilling token to the Send result view (QR + copy).
-                    self.tokenToShare = token
+                    // The Send result view now shows the fulfilling token (QR + copy).
                     self.showReceiveSheet = false
                     self.showSendSheet = true
                 }

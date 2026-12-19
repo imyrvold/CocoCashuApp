@@ -77,6 +77,8 @@ struct WalletLoadErrorView: View {
         switch file.lastPathComponent {
         case CashuBootstrap.storage.depositsURL.lastPathComponent:
             return "If this keeps failing, the file can be set aside so the wallet opens without it. Your balance is not affected, but Lightning deposits that were still in progress will be forgotten. An invoice you already paid and have not received would then need help from the mint."
+        case CashuBootstrap.storage.outgoingTokensURL.lastPathComponent:
+            return "If this keeps failing, the file can be set aside so the wallet opens without it. Your balance is not affected. The file holds tokens you created and had not yet marked as shared; the wallet would no longer show them, though the renamed file still contains them."
         default:
             return "If this keeps failing, the file can be set aside so the wallet opens without it. The wallet then rebuilds your balance by scanning your mints with your seed phrase. That needs a network connection and finds funds at mints the wallet already knows."
         }
