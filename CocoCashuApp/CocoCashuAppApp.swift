@@ -11,6 +11,7 @@ import CocoCashuUI
 @main
 struct CocoCashuAppApp: App {
     @State private var wallet: ObservableWallet?
+    @State private var launchError: Error?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -18,6 +19,8 @@ struct CocoCashuAppApp: App {
             Group {
                 if let wallet {
                     WalletView(wallet: wallet)
+                } else if let launchError {
+                    WalletLoadErrorView(error: launchError, retry: { Task { await openWallet() } })
                 } else {
                     ProgressView("Loading wallet…")
                 }
@@ -26,7 +29,7 @@ struct CocoCashuAppApp: App {
                 // `.task` runs once per window, so this asks for the shared
                 // wallet rather than building one: a second window (iPad) must
                 // not create a second wallet over the same files.
-                wallet = await CashuBootstrap.sharedWallet()
+                await openWallet()
             }
             // Privacy screen: when the app resigns active, iOS snapshots the UI
             // for the app switcher (and writes it to disk). Cover the content so
@@ -44,6 +47,17 @@ struct CocoCashuAppApp: App {
                 }
             }
             .animation(.easeOut(duration: 0.15), value: scenePhase)
+        }
+    }
+
+    private func openWallet() async {
+        launchError = nil
+        do {
+            wallet = try await CashuBootstrap.sharedWallet()
+        } catch {
+            // Fail closed, but visibly: no new seed, no empty store — and no
+            // crash loop either. The user sees why and can retry.
+            launchError = error
         }
     }
 }

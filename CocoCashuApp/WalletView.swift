@@ -229,7 +229,12 @@ struct WalletView: View {
         // while this app was in the background.
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
-            Task { await wallet.manager.deposits.resumeAll() }
+            Task {
+                // Settle anything whose outcome was unknown (a send or payment
+                // interrupted mid-flight), then collect paid deposits.
+                await wallet.manager.reconcileAllPending()
+                await wallet.manager.deposits.resumeAll()
+            }
         }
     }
     

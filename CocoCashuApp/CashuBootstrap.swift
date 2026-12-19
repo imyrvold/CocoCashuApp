@@ -12,7 +12,7 @@ enum CashuBootstrap {
   static let defaultMint = URL(string: "https://cashu.cz")!
   static let storage = WalletStorage.standard()
 
-  private static var walletTask: Task<ObservableWallet, Never>?
+  private static var walletTask: Task<ObservableWallet, Error>?
 
   /// The ONE wallet for this process. Every caller — every window — gets the same
   /// instance, including callers that arrive while it is still being built.
@@ -21,22 +21,29 @@ enum CashuBootstrap {
   /// files: each keeps its own in-memory copy of the proofs and of the NUT-13
   /// counters, so whichever wrote last would erase the other's changes, and both
   /// could hand out the same derivation indices.
-  static func sharedWallet() async -> ObservableWallet {
-    if let walletTask { return await walletTask.value }
-    let task = Task { await makeWallet() }
+  ///
+  /// Throws when the wallet cannot be opened safely: the seed could not be read
+  /// from the Keychain, or a wallet file exists but is unreadable
+  /// (`WalletStorageError`). Nothing is created or overwritten in that case — the
+  /// caller shows the error and lets the user retry. A failed attempt is not
+  /// cached, so calling again tries again.
+  static func sharedWallet() async throws -> ObservableWallet {
+    if let walletTask { return try await walletTask.value }
+    let task = Task { try await CashuWalletFactory.makeWallet(defaultMint: defaultMint, storage: storage) }
     walletTask = task
-    return await task.value
+    do {
+      return try await task.value
+    } catch {
+      walletTask = nil
+      throw error
+    }
   }
 
-  private static func makeWallet() async -> ObservableWallet {
-    do {
-      return try await CashuWalletFactory.makeWallet(defaultMint: defaultMint, storage: storage)
-    } catch {
-      // A throw here means the SEED could not be safely established (keychain
-      // unreadable, entropy failure). Fail closed: crashing is better than
-      // generating a fresh seed over the real one.
-      fatalError("CashuBootstrap: Failed to initialize wallet seed — \(error.localizedDescription)")
-    }
+  /// Move an unreadable wallet file out of the way (it is renamed, not deleted)
+  /// so the wallet can open without it. For the proofs and counters files the
+  /// library then rescans the mints from the seed at the next open.
+  static func setAsideDamagedFile(_ file: URL) throws {
+    try storage.setAside(file)
   }
 
   // MARK: - Reset

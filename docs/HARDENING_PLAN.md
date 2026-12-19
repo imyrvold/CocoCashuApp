@@ -74,6 +74,17 @@ The three that matter most:
 - 1.6 payment-request confirmation, 1.9 single shared wallet, and the overwrite half
   of 1.10. The app builds in the simulator; not run on a device.
 
+**2026-12-19 — fourth batch (1.7, 1.8, 3.6), released as library 0.7.0; app pinned to it.**
+
+- Library: atomic reservation and guarded state changes in `ProofStore`;
+  fail-closed proofs and counters files; `WalletStorageError`; `setAside` with a
+  scan-at-next-launch marker; storage errors after a settled swap or melt are logged,
+  not thrown. `swift test`: 89 passing.
+- App: launch error screen (`WalletLoadErrorView`) replaces the `fatalError`; pending
+  proofs are reconciled when the app returns to the foreground.
+- Still fail-open, by choice: the mint registry and history files (losing them costs
+  no money; the registry is rebuilt from stored proofs).
+
 ---
 
 ## Phase 1 — Paths that can lose or strand funds
@@ -147,7 +158,7 @@ The three that matter most:
   `tokenVersion: .v4` to match Send.
 
 ### 1.7 Proof selection can race, and state changes are unconditional (checked)
-- [ ] Not started
+- [x] Done (2026-12-19, library 0.7.0). Select-and-reserve is one repository call; spent is final; release only applies to reserved or pending; `insertMany` revives only from spent; an expired reservation becomes pending. Tests: `testConcurrentReservationsNeverShareAProof`, `testConcurrentSendsFromOneProofDoNotDoubleSubmit`, `testLateReleaseCannotResurrectAProofAnotherOperationSpent`.
 - **Where:** `Lib/CocoCashuCore/Services/ProofService.swift:20-32, 92-95`;
   `Lib/CocoCashuCore/Repositories/ProofStore.swift:29, 64-81`.
 - **Problem:** `reserve` fetches and then reserves across two awaits, so two operations
@@ -157,7 +168,7 @@ The three that matter most:
   reserved → unspent, and never move a proof out of spent.
 
 ### 1.8 Wallet files load fail-open and write errors are ignored (checked)
-- [ ] Not started
+- [x] Done (2026-12-19, library 0.7.0). Proofs and counters files fail closed (`loadFailure`, every call throws, file never written); write errors are thrown with memory kept; the factory refuses to open on an unreadable file; `WalletStorage.setAside` keeps the damaged file and triggers a scan from the seed at the next launch. The app shows an error screen with Try Again and a confirmed "Set the Damaged File Aside". Tests: `testUnreadableProofsFileFailsClosedAndIsNotOverwritten`, `testUnreadableCountersFileFailsClosedAndIsNotOverwritten`, `testFailedSaveIsReportedAndRetriedOnTheNextSave`. Error screen checked in the simulator with a damaged proofs file; the set-aside button was not tapped there.
 - **Where:** `Lib/CocoCashuCore/Repositories/InMemoryRepositories.swift:44-57, 74-82, 197-205`.
 - **Problem:** an unreadable `proofs.json` loads as an empty wallet and is then
   overwritten. An unreadable `counters.json` resets counters to zero, which leads to
@@ -343,7 +354,7 @@ The three that matter most:
 - The card write/read round trip is still untested on hardware.
 
 ### 3.6 Launch failure is a crash (reported)
-- [ ] Not started
+- [x] Done (2026-12-19) with 1.8: a keychain or storage failure at launch shows the error screen with Try Again instead of `fatalError`.
 - **Where:** `App/CashuBootstrap.swift:16-23`.
 - **Fix:** replace `fatalError` on a keychain read failure with a "wallet locked or
   unreadable — retry" screen.
@@ -368,7 +379,7 @@ The three that matter most:
 ## Phase 4 — Tests, structure and upkeep
 
 ### 4.1 Mock mint and money-flow tests
-- [ ] Partly done: `FakeMint` plus 34 tests for send, pay, restore, deposits and error classification (2026-12-19: 75 tests in total). Still open: receive (`MintCoordinator` has no test target), reserve races, `unblind` edge cases.
+- [ ] Partly done: `FakeMint` plus tests for send, pay, restore, deposits, proof storage and error classification (2026-12-19: 89 tests in total). Still open: receive (`MintCoordinator` has no test target), `unblind` edge cases.
 - No mock `MintAPI` exists, so `spend`, `createToken`, `reconcilePending`, receive,
   deposit and the restore loop have no tests. Build the mock first; items 1.1–1.5,
   1.7 and 2.2–2.5 each need a test on it.
