@@ -56,6 +56,19 @@ The three that matter most:
 - `FakeMint` can reproduce 2.5 (too few blank outputs for melt change); no fix or test
   for that yet.
 
+**2026-12-19 — second batch (deposits), released as library 0.6.0; app pinned to it.**
+
+- Library: `Deposit`, `DepositRepository` (file-backed, fails closed on an unreadable
+  file), `DepositService` on `CashuManager.deposits`; `MintAPI.checkMintQuote`;
+  `BlindedOutput.index`; `RealMintAPI.requestTokens` now honours its `mint` argument
+  (it posted to the default mint); NUT-04 `expiry` is read. The in-memory deposit
+  path in `MintCoordinator` is removed. `swift test`: 75 passing.
+- App: Mint uses `deposits.create` / `checkAndMint`; the invoice sheet polls only
+  while it is open and has no deadline; a "Deposits in progress" list reopens or
+  discards (unpaid only) an invoice; deposits resume on return to the foreground.
+- The app project builds against 0.6.0 in the simulator.
+- Not run on a device or against a live mint.
+
 ---
 
 ## Phase 1 — Paths that can lose or strand funds
@@ -76,7 +89,7 @@ The three that matter most:
   unspent, and a test with a mock mint covers it.
 
 ### 1.2 The Lightning deposit quote is never saved (checked)
-- [ ] Not started
+- [x] Done (2026-12-19, library 0.6.0). Deposits are saved by `DepositService` (`deposits.json`) before the invoice is shown, resumed at launch and on return to the foreground, and listed as "Deposits in progress". No polling deadline. Tests: `testDepositPaidWhileAppClosedIsClaimedAtNextLaunch`, `testNoInvoiceIsReturnedWhenTheDepositCannotBeSaved`.
 - **Where:** `App/WalletView.swift:245-309`; `Lib/CocoCashuUI/MintCoordinator.swift:22-37`;
   `Lib/CocoCashuUI/CashuWalletFactory.swift:21` (`InMemoryQuoteRepository`).
 - **Problem:** the quote ID, invoice and amount live in `@State`. `pollUntilPaid` stops
@@ -101,7 +114,7 @@ The three that matter most:
   of spent proofs.
 
 ### 1.4 Deposit minting: a lost response is not recovered, and the "already signed" branch can record a false success (reported)
-- [ ] Not started
+- [x] Done (2026-12-19, library 0.6.0). The outputs' derivation indices are saved before the mint request; a retry re-derives the same outputs and first asks the mint (NUT-09) whether it already signed them. Recovery is only accepted when the quote itself is ISSUED. Tests: `testLostMintReplyIsRecoveredAfterRestart`, `testFailedMintRequestIsRetriedWithTheSameOutputs`, `testOutputsAlreadySignedForAnotherDepositAreNotMistakenForThisOne`.
 - **Where:** `Lib/CocoCashuUI/MintCoordinator.swift:66-124`.
 - **Problem:** if the mint signs but the response is lost, a retry uses new indices and
   the mint answers "quote already issued". The branch for error 10002 fetches old
@@ -248,7 +261,7 @@ The three that matter most:
   pending payments as pending in History (`App/WalletView.swift:809-819`).
 
 ### 2.10 "I've paid – Refresh" can start a second mint for the same quote (checked)
-- [ ] Not started
+- [x] Done (2026-12-19, library 0.6.0). Concurrent checks of one deposit join a single task; the button is disabled while a check runs; the amount comes from the saved deposit. Test: `testConcurrentChecksMintOnce`.
 - **Where:** `App/WalletView.swift:218-220, 283`.
 - **Fix:** disable while polling; one task per invoice; keep the amount with the quote.
   Fold into 1.2.
@@ -350,7 +363,7 @@ The three that matter most:
 ## Phase 4 — Tests, structure and upkeep
 
 ### 4.1 Mock mint and money-flow tests
-- [ ] Partly done (2026-12-12): `FakeMint` (real signing keys, spent tracking, restore, fault injection) and 18 tests for send, pay, restore and error classification. Still open: receive and deposit (`MintCoordinator` has no test target), reserve races, `unblind` edge cases.
+- [ ] Partly done: `FakeMint` plus 34 tests for send, pay, restore, deposits and error classification (2026-12-19: 75 tests in total). Still open: receive (`MintCoordinator` has no test target), reserve races, `unblind` edge cases.
 - No mock `MintAPI` exists, so `spend`, `createToken`, `reconcilePending`, receive,
   deposit and the restore loop have no tests. Build the mock first; items 1.1–1.5,
   1.7 and 2.2–2.5 each need a test on it.

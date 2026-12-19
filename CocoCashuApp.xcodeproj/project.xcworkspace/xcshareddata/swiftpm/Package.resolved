@@ -15,8 +15,8 @@
       "kind": "remoteSourceControl",
       "location": "https://github.com/imyrvold/CocoCashuSwift.git",
       "state": {
-        "revision": "ad2ba3c8507bb2f9c5451fb7071cee0956521499",
-        "version": "0.5.0"
+        "revision": "57c0cd057b2d17ca6a50c3042848ade3afa12830",
+        "version": "0.6.0"
       }
     },
     {

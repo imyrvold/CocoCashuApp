@@ -7,8 +7,12 @@ import CocoCashuCore
 struct WalletView: View {
     @Bindable var wallet: ObservableWallet
     
-    // UI State
-    @State private var invoiceItem: InvoiceItem? = nil
+    // The Lightning deposit whose invoice is on screen. The deposit itself lives
+    // on disk in the library (wallet.manager.deposits); this is only "which one
+    // is being shown", so closing the sheet or the app never loses a paid invoice.
+    @State private var activeDeposit: Deposit? = nil
+    @State private var depositToDiscard: Deposit? = nil
+    @Environment(\.scenePhase) private var scenePhase
 
     // Minting State
     @State private var showMintSheet = false
@@ -17,8 +21,9 @@ struct WalletView: View {
     @State private var mintError: String? = nil
 
     // Payment tracking state
-    @State private var isPolling = false
+    @State private var isCheckingDeposit = false
     @State private var paymentStatus: String? = nil
+    @State private var paymentStatusIsError = false
 
     private let activeMint = CashuBootstrap.defaultMint
 
@@ -123,6 +128,53 @@ struct WalletView: View {
                 }
                 .padding(.horizontal)
                 
+                // MARK: - Deposits in progress
+                if !wallet.openDeposits.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Deposits in progress")
+                            .font(.headline)
+                            .padding(.horizontal)
+                        ForEach(wallet.openDeposits) { deposit in
+                            HStack {
+                                Button {
+                                    paymentStatus = nil
+                                    paymentStatusIsError = false
+                                    activeDeposit = deposit
+                                } label: {
+                                    HStack {
+                                        Image(systemName: deposit.status == .paid ? "hourglass" : "qrcode")
+                                        VStack(alignment: .leading) {
+                                            Text("\(deposit.amount) sats")
+                                                .font(.body.weight(.medium))
+                                            Text(deposit.status == .paid ? "Paid — collecting tokens" : "Waiting for payment")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Deposit of \(deposit.amount) sats, \(deposit.status == .paid ? "paid, collecting tokens" : "waiting for payment")")
+
+                                // Only an unpaid invoice can be discarded.
+                                if deposit.status == .awaitingPayment {
+                                    Button {
+                                        depositToDiscard = deposit
+                                    } label: {
+                                        Image(systemName: "xmark.circle")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Discard invoice")
+                                }
+                            }
+                            .padding(.horizontal)
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+
                 // MARK: - Transaction History
                 VStack(alignment: .leading) {
                     Text("History")
@@ -155,9 +207,26 @@ struct WalletView: View {
                 BackupView(wallet: wallet, activeMint: activeMint)
             }
         }
-        // QR Sheet logic
-        .sheet(item: $invoiceItem) { item in
-            paymentSheet(for: item)
+        // Invoice sheet for the deposit being shown.
+        .sheet(item: $activeDeposit) { deposit in
+            paymentSheet(for: deposit)
+        }
+        .confirmationDialog(
+            "Discard this invoice?",
+            isPresented: Binding(get: { depositToDiscard != nil }, set: { if !$0 { depositToDiscard = nil } }),
+            titleVisibility: .visible,
+            presenting: depositToDiscard
+        ) { deposit in
+            Button("Discard Invoice", role: .destructive) { discard(deposit) }
+            Button("Keep", role: .cancel) { }
+        } message: { deposit in
+            Text("Only discard an invoice you have NOT paid. If you paid these \(deposit.amount) sats, keep it — the wallet needs it to collect them.")
+        }
+        // Coming back from a Lightning wallet: claim anything that was paid
+        // while this app was in the background.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await wallet.manager.deposits.resumeAll() }
         }
     }
     
@@ -202,27 +271,44 @@ struct WalletView: View {
 #endif
     }
     
-    private func paymentSheet(for item: InvoiceItem) -> some View {
+    private func paymentSheet(for deposit: Deposit) -> some View {
         VStack(spacing: 16) {
-            InvoiceSheet(invoice: item.invoice)
-            
+            Text("Deposit \(deposit.amount) sats")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            InvoiceSheet(invoice: deposit.invoice)
+
             if let status = paymentStatus {
                 Text(status)
                     .font(.footnote)
-                    .foregroundStyle(status.hasPrefix("Error") ? .red : .secondary)
+                    .foregroundStyle(paymentStatusIsError ? .red : .secondary)
+                    .multilineTextAlignment(.center)
             }
-            
+
             HStack {
-                if isPolling { ProgressView().controlSize(.small) }
+                if isCheckingDeposit { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("I’ve paid – Refresh") {
-                    pollForPayment(item: item)
+                Button("I’ve paid – Check now") {
+                    Task { _ = await checkDeposit(deposit) }
                 }
+                .disabled(isCheckingDeposit)
             }
             .padding(.horizontal)
+
+            Text("You can close this sheet or the app. The invoice is saved, and the tokens are collected as soon as the payment is seen.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
         .padding()
         .frame(minWidth: 360)
+        // Polls for as long as THIS deposit's sheet is on screen, and is cancelled
+        // with it. There is no deadline: a slow payment is still collected, here
+        // or at the next launch / return to the foreground.
+        .task(id: deposit.quoteId) {
+            await pollDeposit(deposit)
+        }
     }
     
     // MARK: - Logic
@@ -233,30 +319,18 @@ struct WalletView: View {
         mintError = nil
         
         Task {
-            let mint = activeMint
-            let manager = wallet.manager
-            
-            // Ensure RealMintAPI is created here (it uses the safe URLSession by default now)
-            let api = RealMintAPI(baseURL: mint)
-            let flow = MintCoordinator(manager: manager, api: api, blinding: manager.blinding)
-            
             do {
-                // 1. Get Quote
-                let (invoice, qid) = try await flow.topUp(mint: mint, amount: amount)
-                
+                // The library saves the deposit to disk BEFORE returning the
+                // invoice; if it cannot be saved this throws and no invoice is
+                // shown.
+                let deposit = try await wallet.manager.deposits.create(amount: amount, mint: activeMint)
                 await MainActor.run {
                     self.isRequestingQuote = false
                     self.showMintSheet = false
-                    self.invoiceItem = InvoiceItem(
-                        invoice: invoice.trimmingCharacters(in: .whitespacesAndNewlines),
-                        quoteId: qid
-                    )
                     self.paymentStatus = "Waiting for payment…"
+                    self.paymentStatusIsError = false
+                    self.activeDeposit = deposit
                 }
-                
-                // 2. Start Polling (Pass the Coordinator to keep context)
-                pollForPayment(item: InvoiceItem(invoice: invoice, quoteId: qid), flow: flow, amount: amount)
-                
             } catch {
                 await MainActor.run {
                     self.isRequestingQuote = false
@@ -265,44 +339,71 @@ struct WalletView: View {
             }
         }
     }
-    
-    private func pollForPayment(item: InvoiceItem, flow: MintCoordinator? = nil, amount: Int64 = 0) {
-        self.isPolling = true
-        let mint = activeMint
-        
-        // Reuse existing flow or create new one
-        let activeFlow: MintCoordinator
-        if let existing = flow {
-            activeFlow = existing
-        } else {
-            let manager = wallet.manager
-            let api = RealMintAPI(baseURL: mint)
-            activeFlow = MintCoordinator(manager: manager, api: api, blinding: manager.blinding)
+
+    /// Check the deposit every few seconds until it reaches an end state or the
+    /// sheet goes away (which cancels this task).
+    private func pollDeposit(_ deposit: Deposit) async {
+        while !Task.isCancelled {
+            if await checkDeposit(deposit) { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
         }
-        
-        let amountToMint = (amount > 0) ? amount : (Int64(mintAmountString) ?? 0)
-        
+    }
+
+    /// One check. Returns true when there is nothing more to wait for. The
+    /// library joins concurrent checks of the same deposit, so this racing the
+    /// poll loop cannot mint twice.
+    @MainActor
+    @discardableResult
+    private func checkDeposit(_ deposit: Deposit) async -> Bool {
+        isCheckingDeposit = true
+        defer { isCheckingDeposit = false }
+
+        let result: Result<DepositOutcome, Error>
+        do {
+            result = .success(try await wallet.manager.deposits.checkAndMint(quoteId: deposit.quoteId))
+        } catch {
+            result = .failure(error)
+        }
+        // The sheet may now be showing a different deposit, or none.
+        guard activeDeposit?.quoteId == deposit.quoteId else { return true }
+
+        switch result {
+        case .success(.awaitingPayment):
+            paymentStatus = "Waiting for payment…"
+            paymentStatusIsError = false
+            return false
+        case .success(.completed(let amount)):
+            paymentStatus = "Received \(amount) sats."
+            paymentStatusIsError = false
+            activeDeposit = nil
+            return true
+        case .success(.expired):
+            paymentStatus = "This invoice expired without being paid."
+            paymentStatusIsError = true
+            return true
+        case .success(.issuedElsewhere):
+            paymentStatus = "The mint has already issued the tokens for this invoice, but not to this device. Use Scan for Lost Funds in settings to find them."
+            paymentStatusIsError = true
+            return true
+        case .failure(let error):
+            // Not an end state: the deposit is saved and the next check resumes it.
+            paymentStatus = "\(error.localizedDescription)\nThe invoice is saved; still trying."
+            paymentStatusIsError = true
+            return false
+        }
+    }
+
+    private func discard(_ deposit: Deposit) {
         Task {
             do {
-                // 1. Wait for Payment
-                try await activeFlow.pollUntilPaid(mint: mint, invoice: item.invoice, quoteId: item.quoteId)
-                
-                await MainActor.run { paymentStatus = "Paid. Minting tokens…" }
-                
-                // 2. Execute Mint (Handles 10002 Errors/Restores automatically)
-                try await activeFlow.receiveTokens(mint: mint, invoice: item.invoice, quoteId: item.quoteId, amount: amountToMint)
-                
-                await MainActor.run {
-                    paymentStatus = "Tokens received!"
-                    isPolling = false
-                    invoiceItem = nil
-                    // Trigger UI refresh
-                    // wallet.refresh() // if needed
-                }
+                try await wallet.manager.deposits.discard(quoteId: deposit.quoteId)
             } catch {
+                // Refused (for instance it turned out to be paid): show the
+                // deposit with the reason instead of failing silently.
                 await MainActor.run {
-                    paymentStatus = "Error: \(error.localizedDescription)"
-                    isPolling = false
+                    paymentStatus = error.localizedDescription
+                    paymentStatusIsError = true
+                    activeDeposit = deposit
                 }
             }
         }
@@ -821,10 +922,4 @@ struct TransactionRow: View {
         }
         .padding(.vertical, 4)
     }
-}
-
-private struct InvoiceItem: Identifiable {
-    let id = UUID()
-    let invoice: String
-    let quoteId: String?
 }
