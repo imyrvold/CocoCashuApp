@@ -23,8 +23,10 @@ struct CocoCashuAppApp: App {
                 }
             }
             .task {
-                // build wallet once when app starts
-                wallet = await CashuBootstrap.makeWallet()
+                // `.task` runs once per window, so this asks for the shared
+                // wallet rather than building one: a second window (iPad) must
+                // not create a second wallet over the same files.
+                wallet = await CashuBootstrap.sharedWallet()
             }
             // Privacy screen: when the app resigns active, iOS snapshots the UI
             // for the app switcher (and writes it to disk). Cover the content so

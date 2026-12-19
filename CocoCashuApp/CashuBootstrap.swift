@@ -12,7 +12,23 @@ enum CashuBootstrap {
   static let defaultMint = URL(string: "https://cashu.cz")!
   static let storage = WalletStorage.standard()
 
-  static func makeWallet() async -> ObservableWallet {
+  private static var walletTask: Task<ObservableWallet, Never>?
+
+  /// The ONE wallet for this process. Every caller — every window — gets the same
+  /// instance, including callers that arrive while it is still being built.
+  ///
+  /// Building a second wallet would put a second set of repositories on the same
+  /// files: each keeps its own in-memory copy of the proofs and of the NUT-13
+  /// counters, so whichever wrote last would erase the other's changes, and both
+  /// could hand out the same derivation indices.
+  static func sharedWallet() async -> ObservableWallet {
+    if let walletTask { return await walletTask.value }
+    let task = Task { await makeWallet() }
+    walletTask = task
+    return await task.value
+  }
+
+  private static func makeWallet() async -> ObservableWallet {
     do {
       return try await CashuWalletFactory.makeWallet(defaultMint: defaultMint, storage: storage)
     } catch {

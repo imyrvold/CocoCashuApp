@@ -69,6 +69,11 @@ The three that matter most:
 - The app project builds against 0.6.0 in the simulator.
 - Not run on a device or against a live mint.
 
+**2026-12-19 — third batch (app only), committed.**
+
+- 1.6 payment-request confirmation, 1.9 single shared wallet, and the overwrite half
+  of 1.10. The app builds in the simulator; not run on a device.
+
 ---
 
 ## Phase 1 — Paths that can lose or strand funds
@@ -134,7 +139,7 @@ The three that matter most:
   everything else as pending.
 
 ### 1.6 Scanning a payment request spends at once, with no confirmation (checked)
-- [ ] Not started
+- [x] Done (2026-12-19). A `creqA` is only decoded; the Receive sheet then shows the amount, note and mint with Cancel / "Pay N sats". Paid as a V4 token. Not yet tried on a device.
 - **Where:** `App/WalletView.swift:626-629, 670-694`.
 - **Problem:** in the Receive sheet, any `creqA…` string is paid immediately for the
   amount it names. No amount or mint is shown first, and the button reads "Claim Token".
@@ -161,7 +166,7 @@ The three that matter most:
   tell the user. Propagate write errors.
 
 ### 1.9 A second window builds a second wallet over the same files (checked)
-- [ ] Not started
+- [x] Done (2026-12-19). `CashuBootstrap.sharedWallet()` builds the wallet once and gives every window the same instance. Multiple-window support is still enabled: Xcode has no build setting to turn it off with a generated Info.plist, and with one shared wallet a second window is safe.
 - **Where:** `App/CocoCashuAppApp.swift:25-28`; multiple scenes enabled in the project.
 - **Problem:** `.task` runs per scene with no "already built" guard. On iPad a second
   window creates a second set of repositories on the same files; whichever writes last
@@ -169,7 +174,7 @@ The three that matter most:
 - **Fix:** build the wallet once. Turn off multiple-scene support.
 
 ### 1.10 An unshared token is lost on overwrite or app kill (reported)
-- [ ] Not started
+- [ ] Partly done (2026-12-19): paying a payment request is refused while an unshared token is held, so it can no longer be overwritten. Still open: saving outgoing tokens to disk so an app kill does not lose one.
 - **Where:** `App/WalletView.swift:28, 583, 683`. Carried over as L8 in the earlier plan.
 - **Problem:** the created token lives only in `tokenToShare`. Paying a payment request
   replaces it without warning; an app kill loses it.

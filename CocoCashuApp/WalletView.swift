@@ -41,6 +41,9 @@ struct WalletView: View {
     @State private var showDiscardTokenConfirm = false
     @State private var showTokenScanner = false
     @State private var showRequestCreator = false
+    // A scanned or pasted NUT-18 payment request waiting for the user to approve
+    // it. Paying is never automatic: a request is someone asking for money.
+    @State private var pendingRequest: PaymentRequest?
     // nil = automatic (largest-balance mint covering the amount); otherwise the
     // chosen mint's URL string, to send from a specific mint.
     @State private var selectedMintURL: String?
@@ -117,7 +120,7 @@ struct WalletView: View {
                     ActionButton(icon: "arrow.down.doc", label: "Receive", color: .green) {
                         showReceiveSheet = true
                     }
-                    .sheet(isPresented: $showReceiveSheet) { receiveEcashSheet }
+                    .sheet(isPresented: $showReceiveSheet, onDismiss: { pendingRequest = nil }) { receiveEcashSheet }
                     
                     ActionButton(icon: "bolt.fill", label: "Pay", color: .purple) {
                         showingMelt = true
@@ -526,7 +529,84 @@ struct WalletView: View {
 #endif
     }
 
+    /// Shown in place of the receive form when what was scanned or pasted is a
+    /// payment request. The user sees who gets what before anything is spent.
+    private func paymentRequestConfirmation(_ request: PaymentRequest) -> some View {
+        VStack(spacing: 16) {
+            Label("Payment Request", systemImage: "arrow.up.circle")
+                .font(.headline)
+            Text("This is not a token to receive. Someone is asking you to pay.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            if let amount = request.amount, amount > 0 {
+                Text("\(amount) sats")
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .privacySensitive()
+            } else {
+                Text("This request does not state an amount, which this wallet does not support.")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+            }
+
+            if let note = request.description, !note.isEmpty {
+                Text("“\(note)”")
+                    .font(.callout)
+                    .multilineTextAlignment(.center)
+            }
+
+            let hosts = request.mints.map { URL(string: $0)?.host ?? $0 }
+            Text(hosts.isEmpty ? "Paid from any mint you hold funds at." : "Paid from: \(hosts.joined(separator: ", "))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            if isProcessingEcash { ProgressView() }
+            if let err = ecashError {
+                Text(err).foregroundStyle(.red).font(.caption).multilineTextAlignment(.center)
+            }
+
+            HStack {
+                Button("Cancel") {
+                    pendingRequest = nil
+                    ecashError = nil
+                }
+                .buttonStyle(.bordered)
+                .disabled(isProcessingEcash)
+
+                if let amount = request.amount, amount > 0 {
+                    Button("Pay \(amount) sats") {
+                        payPaymentRequest(request)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isProcessingEcash)
+                }
+            }
+
+            Text("Paying creates an ecash token for the requester. It cannot be taken back once they claim it.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding()
+    }
+
+    @ViewBuilder
     private var receiveEcashSheet: some View {
+        if let request = pendingRequest {
+            paymentRequestConfirmation(request)
+                .frame(minWidth: 300, minHeight: 300)
+#if os(iOS)
+                .presentationDetents([.height(400)])
+#endif
+        } else {
+            receiveEcashForm
+        }
+    }
+
+    private var receiveEcashForm: some View {
         VStack(spacing: 20) {
             Text("Receive Ecash").font(.headline)
             Text("Paste a Cashu token, or tap an NFC card.")
@@ -726,7 +806,15 @@ struct WalletView: View {
         // is asking US to pay them. Fulfil it and present the resulting token for
         // the requester to claim — reusing the Send result QR view.
         if cleanToken.hasPrefix("creqA") {
-            payPaymentRequest(cleanToken)
+            // Decode only. Nothing is paid until the user approves the amount on
+            // the confirmation shown in place of this form.
+            do {
+                pendingRequest = try PaymentRequest.decode(cleanToken)
+                ecashError = nil
+                tokenInput = ""
+            } catch {
+                ecashError = "This payment request could not be read."
+            }
             return
         }
 
@@ -769,17 +857,24 @@ struct WalletView: View {
     /// that satisfies it, and present that token (QR + copy) via the Send result
     /// view so the requester can claim it. This is the QR-based tap-to-pay path —
     /// the only one that works iPhone-to-iPhone.
-    private func payPaymentRequest(_ creq: String) {
+    private func payPaymentRequest(_ request: PaymentRequest) {
         guard !isProcessingEcash else { return }
+        // The Send result view holds one token. Creating another would replace
+        // a token that may not have been handed over yet, and it lives only in
+        // memory.
+        guard tokenToShare == nil else {
+            ecashError = "You still have a token that has not been marked as shared. Open Send, finish with that token, then pay this request."
+            return
+        }
         isProcessingEcash = true
         ecashError = nil
 
         Task {
             do {
-                let request = try PaymentRequest.decode(creq)
-                let token = try await wallet.manager.fulfillPaymentRequest(request)
+                let token = try await wallet.manager.fulfillPaymentRequest(request, tokenVersion: .v4)
                 await MainActor.run {
                     self.isProcessingEcash = false
+                    self.pendingRequest = nil
                     self.tokenInput = ""
                     // Hand the fulfilling token to the Send result view (QR + copy).
                     self.tokenToShare = token
