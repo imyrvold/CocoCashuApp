@@ -48,6 +48,7 @@ struct CocoCashuAppApp: App {
             }
             .animation(.easeOut(duration: 0.15), value: scenePhase)
         }
+        .alwaysOpenAtLaunch()
     }
 
     private func openWallet() async {
@@ -59,5 +60,19 @@ struct CocoCashuAppApp: App {
             // crash loop either. The user sees why and can retry.
             launchError = error
         }
+    }
+}
+
+private extension Scene {
+    /// The Mac app has been seen launching with no window, only a menu bar
+    /// (File > New Window brought one back). A wallet with nothing on screen
+    /// looks broken, so ask for a window at every launch instead of leaving it
+    /// to whatever window state macOS restores.
+    func alwaysOpenAtLaunch() -> some Scene {
+        #if os(macOS)
+        return self.defaultLaunchBehavior(.presented)
+        #else
+        return self
+        #endif
     }
 }

@@ -558,7 +558,11 @@ struct WalletView: View {
                     .foregroundStyle(.secondary)
 
                 TextField("Amount", text: $sendAmountString)
+#if os(iOS)
+                    .keyboardType(.numberPad)
+#endif
                     .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: 150)
 
                 // Mint picker: a token spends from ONE mint. Default "Automatic"
