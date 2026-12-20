@@ -29,9 +29,12 @@ jobs:
 
       - name: Build for macOS
         run: |
-          set -o pipefail
+          set +e
           xcodebuild build -project CocoCashuApp.xcodeproj -scheme CocoCashuApp \
-            -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO | tail -n 40
+            -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO > build-macos.log 2>&1
+          STATUS=$?
+          grep -E "error:|warning: .*CocoCashuApp/|\*\* BUILD" build-macos.log
+          exit $STATUS
 
       - name: Pick an iPhone simulator
         run: |
@@ -42,16 +45,21 @@ jobs:
 
       - name: Unit and UI tests (iOS simulator)
         run: |
-          set -o pipefail
+          set +e
           xcodebuild test -project CocoCashuApp.xcodeproj -scheme CocoCashuApp \
             -destination "platform=iOS Simulator,id=$SIMULATOR" \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
-            -resultBundlePath TestResults.xcresult | grep -E "Test (Case|case)|error:|\*\* TEST|Executed" || true
-          test "${PIPESTATUS[0]}" -eq 0
+            -resultBundlePath TestResults.xcresult > test-ios.log 2>&1
+          STATUS=$?
+          grep -E "Test (Case|case) .*(passed|failed)|error:|\*\* TEST" test-ios.log
+          exit $STATUS
 
       - name: Keep the test results when something failed
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: TestResults
-          path: TestResults.xcresult
+          path: |
+            TestResults.xcresult
+            test-ios.log
+            build-macos.log
