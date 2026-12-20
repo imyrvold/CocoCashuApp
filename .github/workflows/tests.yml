@@ -1,0 +1,57 @@
+name: Tests
+
+# Builds the app for iOS and macOS and runs its unit and UI tests. The UI tests
+# use the in-memory demo wallet (-uiTestWallet): no seed, no mint, no network.
+# Signing is off; release builds and uploads are Xcode Cloud's job.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: xcodebuild -version
+
+      - name: Build for macOS
+        run: |
+          set -o pipefail
+          xcodebuild build -project CocoCashuApp.xcodeproj -scheme CocoCashuApp \
+            -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO | tail -n 40
+
+      - name: Pick an iPhone simulator
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -m1 -E '^ +iPhone' | grep -oE '[0-9A-F-]{36}')
+          test -n "$UDID"
+          echo "SIMULATOR=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl list devices available | grep "$UDID"
+
+      - name: Unit and UI tests (iOS simulator)
+        run: |
+          set -o pipefail
+          xcodebuild test -project CocoCashuApp.xcodeproj -scheme CocoCashuApp \
+            -destination "platform=iOS Simulator,id=$SIMULATOR" \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO \
+            -resultBundlePath TestResults.xcresult | grep -E "Test (Case|case)|error:|\*\* TEST|Executed" || true
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Keep the test results when something failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TestResults
+          path: TestResults.xcresult
