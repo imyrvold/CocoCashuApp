@@ -104,9 +104,17 @@ The three that matter most:
   2.7 (no overflow, fee-rate cap). `swift test`: 116 passing.
 - App: 2.8, 2.9 (Pay sheet), 2.11 (stale mint choice); Send amount uses the number
   pad; the Send sheet scrolls; Mac app category set for the App Store.
-- Still open in Phase 2: 2.6, 2.12, 2.13.
+- Still open in Phase 2 after this batch: 2.6, 2.12, 2.13 (see the next entry).
 - Not run on a device. No Lightning payment has been made with the new change-output
   code on a real mint.
+
+**2026-12-20 — seventh batch (rest of Phase 2), released as library 0.10.0; app pinned to it.**
+
+- Library: 2.6 (one spelling per mint URL), token summary and known-mint check for
+  2.12. `swift test`: 120 passing.
+- App: 2.12 (prompt before accepting a token from an unfamiliar mint), 2.13 (privacy
+  cover in its own window on iOS).
+- Phase 2 is done except for confirming 2.13 on a device.
 
 ---
 
@@ -267,7 +275,7 @@ The three that matter most:
   input fees. Confirm the loss against a real mint first; the size is unverified.
 
 ### 2.6 The same mint under two spellings is double-counted (reported)
-- [ ] Not started
+- [x] Done (2026-12-20, library 0.10.0). `MintSelection.canonical` (lower-case scheme and host, no trailing slash, path case kept) is applied where a mint URL enters: the proof store (older files are brought into line on load), the registry, received tokens and the UI grouping. Tests: `MintIdentityTests` (4).
 - **Where:** `Lib/CocoCashuUI/ObservableWallet.swift:34-37, 66-70`;
   `Lib/CocoCashuCore/Repositories/ProofStore.swift:13-16`.
 - **Fix:** normalise mint URLs once when they enter the wallet and key everything by
@@ -313,13 +321,13 @@ The three that matter most:
 - **Fix:** reset the choice after a send and when the mint leaves the balance list.
 
 ### 2.12 Tokens from unknown mints are accepted silently (reported)
-- [ ] Not started
+- [x] Done (2026-12-20, library 0.10.0). A token from a mint the wallet has not used shows the mint's host and the amount and is only swapped after "Receive". The per-mint breakdown is always shown. Builds; the prompt has not been seen on a device.
 - **Where:** `App/WalletView.swift:634-644`.
 - **Fix:** when a token names a mint the wallet has not used, show the host and ask
   before swapping. Always show the per-mint breakdown.
 
 ### 2.13 The privacy cover does not cover sheets (checked that the cover is a root overlay)
-- [ ] Not started
+- [ ] Written, not confirmed (2026-12-20). On iOS a separate window above everything (`PrivacyShield`) is shown when a scene deactivates and removed when it activates. Checked in the simulator that it lifts when the app returns. Still to confirm on a device: that the app-switcher picture is covered while a sheet is open.
 - **Where:** `App/CocoCashuAppApp.swift:33-43`.
 - **Problem:** sheets sit above the root overlay, so the app-switcher snapshot can show
   a token QR or a typed seed phrase. The earlier plan lists this as fixed (M2).

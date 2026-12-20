@@ -46,6 +46,9 @@ struct WalletView: View {
     // A scanned or pasted NUT-18 payment request waiting for the user to approve
     // it. Paying is never automatic: a request is someone asking for money.
     @State private var pendingRequest: PaymentRequest?
+    /// A pasted or scanned token from a mint the wallet has not used, waiting
+    /// for the user to accept or decline it.
+    @State private var unfamiliarMintToken: MintCoordinator.TokenSummary?
     // nil = automatic (largest-balance mint covering the amount); otherwise the
     // chosen mint's URL string, to send from a specific mint.
     @State private var selectedMintURL: String?
@@ -96,10 +99,10 @@ struct WalletView: View {
                             .foregroundStyle(.white.opacity(0.9)))
                         .privacySensitive()
 
-                        // Per-mint breakdown when funds live at more than one mint,
-                        // so it's clear where the money actually is.
+                        // Per-mint breakdown, always: ecash is a claim on one
+                        // particular mint, so it should be clear which.
                         let breakdown = wallet.mintBalances
-                        if breakdown.count > 1 {
+                        if !breakdown.isEmpty {
                             VStack(spacing: 2) {
                                 ForEach(breakdown) { entry in
                                     Text("\(entry.host): \(entry.balance) sats")
@@ -729,6 +732,15 @@ struct WalletView: View {
         }
         .padding()
         .frame(minWidth: 300, minHeight: 300)
+        .alert("Token from a mint you have not used",
+               isPresented: Binding(get: { unfamiliarMintToken != nil },
+                                    set: { if !$0 { unfamiliarMintToken = nil } }),
+               presenting: unfamiliarMintToken) { _ in
+            Button("Receive") { claimToken(mintApproved: true) }
+            Button("Cancel", role: .cancel) { }
+        } message: { summary in
+            Text("This token is for \(summary.amount) sats at \(summary.mint.host ?? summary.mint.absoluteString). Ecash is only worth something if its mint honours it, so receive it only if you trust this mint.")
+        }
         .sheet(isPresented: $showRequestCreator) {
             RequestPaymentView(wallet: wallet)
         }
@@ -914,7 +926,9 @@ struct WalletView: View {
         }
     }
 
-    private func claimToken() {
+    /// `mintApproved`: the user has agreed to accept ecash from a mint this
+    /// wallet has not used before.
+    private func claimToken(mintApproved: Bool = false) {
         // Re-entrancy guard: the QR scanner and NFC callbacks call this directly
         // (bypassing the button's disabled state), so a rapid double-fire could
         // otherwise launch two claims of the same token — the second races the
@@ -969,6 +983,18 @@ struct WalletView: View {
                 let manager = wallet.manager
                 let api = RealMintAPI(baseURL: activeMint)
                 let flow = MintCoordinator(manager: manager, api: api, blinding: manager.blinding)
+
+                // Ecash is a claim on the mint that issued it. A token from a
+                // mint this wallet has never used is not swapped until the user
+                // has seen which mint it is and agreed.
+                if !mintApproved, let summary = try? flow.summary(ofToken: cleanToken),
+                   !(await manager.hasUsedMint(summary.mint)) {
+                    await MainActor.run {
+                        self.isProcessingEcash = false
+                        self.unfamiliarMintToken = summary
+                    }
+                    return
+                }
 
                 // 2. Call the new Receive Logic
                 try await flow.receive(token: cleanToken)

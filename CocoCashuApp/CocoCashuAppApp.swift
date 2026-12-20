@@ -14,6 +14,13 @@ struct CocoCashuAppApp: App {
     @State private var launchError: Error?
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        #if os(iOS)
+        // Covers sheets too, which the overlay below cannot (see PrivacyShield).
+        PrivacyShield.shared.start()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
