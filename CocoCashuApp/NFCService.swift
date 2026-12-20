@@ -279,7 +279,7 @@ enum NFCToken {
     /// `text` as a bare token (link prefix and surrounding space removed), or
     /// nil if it is not a Cashu token.
     static func cashuToken(_ text: String) -> String? {
-        let token = WalletView.withoutCashuScheme(text)
+        let token = WalletInput.withoutCashuScheme(text)
         return token.hasPrefix("cashuA") || token.hasPrefix("cashuB") ? token : nil
     }
 }

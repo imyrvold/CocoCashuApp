@@ -54,24 +54,11 @@ struct BackupView: View {
 
                     Button {
                         let string = words.joined(separator: " ")
-                        #if os(iOS)
-                        // The seed is total wallet control. Keep it off Universal
-                        // Clipboard (.localOnly) and auto-purge it (.expirationDate)
-                        // so it can't linger for other apps or sync to nearby devices.
-                        UIPasteboard.general.setItems(
-                            [["public.utf8-plain-text": string]],
-                            options: [
-                                .localOnly: true,
-                                .expirationDate: Date().addingTimeInterval(60)
-                            ]
-                        )
-                        #elseif os(macOS)
-                        // macOS has no per-item expiry, but mark the item "concealed"
-                        // so clipboard-history managers skip persisting the seed.
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(string, forType: .string)
-                        NSPasteboard.general.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
-                        #endif
+                        // The seed is total wallet control: it stays off
+                        // Universal Clipboard and leaves this clipboard after a
+                        // minute, so it cannot linger for other apps or reach
+                        // nearby devices.
+                        Clipboard.copy(string, expiresAfter: 60, thisDeviceOnly: true)
                         copied = true
                         
                         // Haptic Feedback

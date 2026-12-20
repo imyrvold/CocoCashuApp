@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		F697CDA42FDF0EC000BAF63A /* CocoCashuCore in Frameworks */ = {isa = PBXBuildFile; productRef = F697CDA32FDF0EC000BAF63A /* CocoCashuCore */; };
 		F697CDA62FDF0EC000BAF63A /* CocoCashuUI in Frameworks */ = {isa = PBXBuildFile; productRef = F697CDA52FDF0EC000BAF63A /* CocoCashuUI */; };
+		F6C0C0A22FE7000000C0C0A1 /* CocoCashuTestSupport in Frameworks */ = {isa = PBXBuildFile; productRef = F6C0C0A12FE7000000C0C0A1 /* CocoCashuTestSupport */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -61,6 +62,7 @@
 			files = (
 				F697CDA62FDF0EC000BAF63A /* CocoCashuUI in Frameworks */,
 				F697CDA42FDF0EC000BAF63A /* CocoCashuCore in Frameworks */,
+				F6C0C0A22FE7000000C0C0A1 /* CocoCashuTestSupport in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -132,6 +134,7 @@
 			name = CocoCashuApp;
 			packageProductDependencies = (
 				F697CDA32FDF0EC000BAF63A /* CocoCashuCore */,
+				F6C0C0A12FE7000000C0C0A1 /* CocoCashuTestSupport */,
 				F697CDA52FDF0EC000BAF63A /* CocoCashuUI */,
 			);
 			productName = CocoCashuApp;
@@ -672,7 +675,7 @@
 			repositoryURL = "https://github.com/imyrvold/CocoCashuSwift.git";
 			requirement = {
 				kind = exactVersion;
-				version = 0.11.0;
+				version = 0.13.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -687,6 +690,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = F697CDA22FDF0EC000BAF63A /* XCRemoteSwiftPackageReference "CocoCashuSwift" */;
 			productName = CocoCashuUI;
+		};
+		F6C0C0A12FE7000000C0C0A1 /* CocoCashuTestSupport */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F697CDA22FDF0EC000BAF63A /* XCRemoteSwiftPackageReference "CocoCashuSwift" */;
+			productName = CocoCashuTestSupport;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

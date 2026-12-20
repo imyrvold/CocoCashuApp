@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/pengpengliu/BIP39",
       "state" : {
-        "revision" : "e79bd90275e50643cf8f97208ffa536d0def3ec7",
-        "version" : "1.0.1"
+        "revision" : "4948b8b47072dad519f4e2c2b946b0a2d8238dc0",
+        "version" : "1.0.2"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/imyrvold/CocoCashuSwift.git",
       "state" : {
-        "revision" : "d7a6a2ab5f3239263758d5703d1ab6ea78339ecd",
-        "version" : "0.11.0"
+        "revision" : "2f2f0b40024d61cab2807d3a7de0eb51caff554d",
+        "version" : "0.13.0"
       }
     },
     {
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/GigaBitcoin/secp256k1.swift",
       "state" : {
-        "revision" : "dcbf99a591ca320ba44e8fc5ae8eeb960589417f",
-        "version" : "0.2.0"
+        "revision" : "ba04e9db3567bf345af7334b8e9be5727a73cc42",
+        "version" : "0.25.1"
       }
     }
   ],

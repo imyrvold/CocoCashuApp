@@ -33,14 +33,19 @@ final class WalletSession {
     /// The mint new Lightning deposits go to. Starts as the built-in default;
     /// changed on the Mints screen.
     var depositMint: URL {
-        didSet { UserDefaults.standard.set(depositMint.absoluteString, forKey: Self.depositMintKey) }
+        didSet {
+            guard !CashuBootstrap.isUITest else { return }
+            UserDefaults.standard.set(depositMint.absoluteString, forKey: Self.depositMintKey)
+        }
     }
 
     private static let depositMintKey = "depositMint"
 
     private init() {
-        let saved = UserDefaults.standard.string(forKey: Self.depositMintKey).flatMap(URL.init(string:))
-        depositMint = saved ?? CashuBootstrap.defaultMint
+        let saved = CashuBootstrap.isUITest
+            ? nil
+            : UserDefaults.standard.string(forKey: Self.depositMintKey).flatMap(URL.init(string:))
+        depositMint = saved ?? CashuBootstrap.startingMint
     }
 
     /// Open the wallet if it is not open. Safe to call from every window.
@@ -88,6 +93,7 @@ final class WalletSession {
         await replaceWallet(status: "Importing wallet and scanning mints…") {
             // Asks the next open to scan the mints from the seed. Set first, so
             // an interruption anywhere below still ends in a scan.
+            guard !CashuBootstrap.isUITest else { return }
             CashuBootstrap.storage.markNeedsScan()
             do {
                 try SeedManager.shared.saveToKeychain(phrase: words)

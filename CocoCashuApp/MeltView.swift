@@ -40,7 +40,7 @@ struct MeltView: View {
                         .onChange(of: invoice) { _, newValue in
                             // Scanned, pasted and typed text all pass through
                             // here, so this is the one place that tidies it.
-                            let tidy = Self.normalized(newValue)
+                            let tidy = WalletInput.invoice(newValue)
                             if tidy != newValue {
                                 invoice = tidy
                                 return
@@ -148,18 +148,6 @@ struct MeltView: View {
     
     // MARK: - Logic
     
-    /// One form for every way an invoice arrives: no surrounding space, no
-    /// `lightning:` prefix (most wallets' QR codes carry it, this app's included),
-    /// and lower case (QR codes are often upper case).
-    static func normalized(_ raw: String) -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.lowercased().hasPrefix("lightning:") {
-            text = String(text.dropFirst("lightning:".count))
-        }
-        if text.lowercased().hasPrefix("ln") { text = text.lowercased() }
-        return text
-    }
-
     private func loadFeeReserve() async {
         // Wait for typing to stop before asking the mint.
         try? await Task.sleep(nanoseconds: 400_000_000)
@@ -216,22 +204,12 @@ struct MeltView: View {
         }
     }
     
-    // MARK: - Cross-Platform Clipboard Helper
-    
     private func pasteFromClipboard() {
-        var pastedString: String?
-        
-        #if os(iOS)
-        pastedString = UIPasteboard.general.string
-        #elseif os(macOS)
-        pastedString = NSPasteboard.general.string(forType: .string)
-        #endif
-        
-        if let str = pastedString {
-            self.invoice = Self.normalized(str)
+        if let text = Clipboard.text() {
+            invoice = WalletInput.invoice(text)
         }
     }
-    
+
     // MARK: - Simple BOLT11 Decoder Helper
     
     /// Amount preview from the invoice string. The decoder lives in

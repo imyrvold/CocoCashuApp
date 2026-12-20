@@ -10,6 +10,9 @@ enum DeviceAuth {
     /// unprotected by the user's own choice. Any other reason authentication
     /// cannot run counts as a refusal.
     static func confirm(reason: String) async -> Bool {
+        // The UI tests run on a wallet of play money and cannot answer a
+        // system prompt.
+        if CashuBootstrap.isUITest { return true }
         let context = LAContext()
         var unavailable: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &unavailable) else {

@@ -31,12 +31,7 @@ struct RequestPaymentView: View {
                 TokenQRDisplay(content: creq, size: 220)
 
                 Button("Copy Request") {
-                    #if os(iOS)
-                    UIPasteboard.general.setItems(
-                        [["public.utf8-plain-text": creq]],
-                        options: [.expirationDate: Date().addingTimeInterval(300)]
-                    )
-                    #endif
+                    Clipboard.copy(creq, expiresAfter: 300)
                 }
                 .buttonStyle(.bordered)
 
@@ -57,7 +52,7 @@ struct RequestPaymentView: View {
 
                 Button("Create Request") { createRequest() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(WalletView.positiveAmount(amountString) == nil)
+                    .disabled(WalletInput.positiveAmount(amountString) == nil)
             }
         }
         .padding()
@@ -68,7 +63,7 @@ struct RequestPaymentView: View {
     }
 
     private func createRequest() {
-        guard let amount = WalletView.positiveAmount(amountString) else { return }
+        guard let amount = WalletInput.positiveAmount(amountString) else { return }
         errorMessage = nil
 
         Task {
