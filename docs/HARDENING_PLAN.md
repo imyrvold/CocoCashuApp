@@ -127,7 +127,8 @@ The three that matter most:
 - App: 3.1, 3.2, 3.7, 3.8 done; 3.3, 3.4 and 3.5 done as far as they can be without a
   decision or hardware (see each item). App tests: 3 passing. No compiler warnings on
   iOS or macOS.
-- Left in Phase 3: export-compliance answer, display name, minimum OS (decisions);
+- Left in Phase 3: display name, minimum OS (decisions; export compliance was answered
+  later the same day, see 3.3);
   NFC on real hardware; the destructive actions with Face ID on a real device.
 
 **2026-12-20 — ninth batch (Phase 4), library 0.12.0 and 0.13.0; app pinned to 0.13.0 (exact).**
@@ -392,8 +393,11 @@ The three that matter most:
 - [ ] Partly done (2026-12-20). Done: camera text, `PrivacyInfo.xcprivacy` (no tracking,
   no collected data, UserDefaults reason CA92.1). The build number needs nothing: Xcode
   Cloud sets it on every archive (builds 14 and 16 were uploaded that way).
-  Open, both Ivan's to decide: the export-compliance answer
-  (`ITSAppUsesNonExemptEncryption`) and the display name.
+  Export compliance decided by Ivan (2026-12-20): `ITSAppUsesNonExemptEncryption` = NO
+  in `Config/Info.plist`. The app has no encryption of its own (checked: no cipher in
+  the app, the library or its dependencies; secp256k1 is used for signatures and key
+  derivation only). Review if the app ever encrypts data itself.
+  Open, Ivan's to decide: the display name.
 - Add `ITSAppUsesNonExemptEncryption` after deciding the export-compliance answer.
 - Add a display name; the home screen currently shows "CocoCashuApp".
 - Correct the camera text, which mentions only Lightning invoices.

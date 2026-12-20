@@ -15,5 +15,14 @@
 	<array>
 		<string>D2760000850101</string>
 	</array>
+	<!--
+	  Export compliance (decided 2026-12-20): the app does no encryption of its
+	  own. HTTPS, the Keychain and file protection are Apple's; secp256k1 is used
+	  for blind signatures, signature checks and key derivation; the rest is
+	  hashing. Review this answer if the app ever encrypts data itself (an
+	  encrypted backup, Nostr messages).
+	-->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>
