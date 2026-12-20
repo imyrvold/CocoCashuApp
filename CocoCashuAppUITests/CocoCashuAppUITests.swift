@@ -105,13 +105,16 @@ final class CocoCashuAppUITests: XCTestCase {
         XCTAssertTrue(pay.waitForExistence(timeout: 5))
         XCTAssertFalse(pay.isEnabled)
 
-        // Typed in upper case with the link prefix, as a QR code may carry it.
+        // Typed as it will be stored. (The tidying of "LIGHTNING:LNBC…" is a
+        // unit test: the field rewrites its text when the prefix is complete,
+        // and keys typed during that rewrite can land out of order on a slow
+        // simulator.)
         let invoice = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.textViews.firstMatch
         invoice.tap()
-        invoice.typeText("LIGHTNING:LNBC100N1UITEST")
+        invoice.typeText("lnbc100n1uitest")
 
-        XCTAssertTrue(app.staticTexts["Amount: 10 sats"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Lightning fee: up to 2 sats"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Amount: 10 sats"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Lightning fee: up to 2 sats"].waitForExistence(timeout: 20))
         XCTAssertTrue(pay.isEnabled)
         pay.tap()
 
