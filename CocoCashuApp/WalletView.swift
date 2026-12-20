@@ -456,6 +456,10 @@ struct WalletView: View {
     // (wallet.totalBalance / wallet.mintBalances); this view only renders them.
     
     private var sendEcashSheet: some View {
+        // Scrollable: on the Mac a sheet is no taller than its window, and the
+        // token view (QR, token text, buttons) is taller than a small window —
+        // without this the Copy and Done buttons were cut off and unreachable.
+        ScrollView {
         VStack(spacing: 20) {
             Text("Send Ecash").font(.headline)
             
@@ -584,6 +588,8 @@ struct WalletView: View {
             }
         }
         .padding()
+        .frame(maxWidth: .infinity)
+        }
         .frame(minWidth: 300, minHeight: 300)
 #if os(iOS)
         .presentationDetents(tokenToShare == nil ? [.height(300)] : [.large])
