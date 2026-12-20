@@ -97,6 +97,17 @@ The three that matter most:
 - Known limit: taking a token back is an ordinary receive, so a lost reply during it
   is covered by 2.2 (restore scan), not by this item.
 
+**2026-12-20 — sixth batch (Phase 2, first part), released as library 0.9.0; app pinned to it.**
+
+- Library: 2.2 (lost replies recovered from notes of each request), 2.3 (strict
+  signature checks), 2.4 (sat keysets only), 2.5 (NUT-08 change outputs, input fee),
+  2.7 (no overflow, fee-rate cap). `swift test`: 116 passing.
+- App: 2.8, 2.9 (Pay sheet), 2.11 (stale mint choice); Send amount uses the number
+  pad; the Send sheet scrolls; Mac app category set for the App Store.
+- Still open in Phase 2: 2.6, 2.12, 2.13.
+- Not run on a device. No Lightning payment has been made with the new change-output
+  code on a real mint.
+
 ---
 
 ## Phase 1 — Paths that can lose or strand funds
@@ -217,7 +228,7 @@ The three that matter most:
   connection failures to a clear "mint unreachable" error.
 
 ### 2.2 Pending proofs are only reconciled at launch, and their outputs are not recovered (checked in part)
-- [ ] Partly done (2026-12-12): inputs are released when the mint refused or was never reached (send and melt). Still open: recording submitted operations, restoring outputs when inputs turn out spent, and the one-bad-proof guard.
+- [x] Done (2026-12-20, library 0.9.0). Every send, payment and receive is noted (`PendingOperation`, `pending-operations.json`) before its request leaves. Once NUT-07 has settled the inputs, reconciliation asks the mint for the signatures over exactly those outputs (NUT-09) and stores what is still unspent; a token that was already saved is not taken back. A pending payment's history entry is settled as paid or failed. An unreadable pending proof is skipped on its own. Tests: `RecoveryTests` (11), `testSendWithLostReplyParksInputsThenRecovers`. The notes file starts empty if unreadable (a seed scan still covers it).
 - **Where:** `Lib/CocoCashuCore/Services/MintService.swift:218-248, 303-308`.
 - **Problem:** `createToken` parks inputs as pending on every error, including ones
   where nothing left the device, so an offline attempt hides funds until relaunch.
@@ -229,7 +240,7 @@ The three that matter most:
   restore that range when the inputs turn out spent. Skip bad proofs one at a time.
 
 ### 2.3 Signatures can be dropped without an error (reported)
-- [ ] Not started
+- [x] Done (2026-12-20, library 0.9.0). `unblind` throws on any bad signature, including a DLEQ proof that cannot be read; send and receive compare the signed amounts with the requested ones. Recovery and the deposit re-check unblind one signature at a time so a bad one does not hide the rest. Tests: `testOneBadSignatureFailsTheWholeBatch`, `testDLEQProofThatCannotBeReadIsRejected`.
 - **Where:** `Lib/CocoCashuCore/Engines/CocoBlindingEngine.swift:223-273`;
   `Lib/CocoCashuUI/MintCoordinator.swift:113-121, 183-190`.
 - **Problem:** `unblind` skips a bad signature and carries on. Receive and deposit store
@@ -239,7 +250,7 @@ The three that matter most:
   requested ones (melt change excepted).
 
 ### 2.4 Units are ignored (reported)
-- [ ] Not started
+- [x] Done (2026-12-20, library 0.9.0). `fetchKeyset` picks a sat keyset (the active one when `/v1/keysets` says which) and fails when the mint has none; restore scans skip keysets in other units; V3 tokens in another unit are refused like V4. Checked live: testnut.cashu.space lists msat, usd and sat keysets and the sat one is chosen. Test: `testOnlyASatKeysetIsChosen`.
 - **Where:** `Lib/CocoCashuCore/Network/RealMintAPI.swift:539-547, 579, 850-875`;
   `Lib/CocoCashuUI/MintCoordinator.swift:268-326`.
 - **Problem:** the first keyset is used whatever its unit, and V3 tokens are not
@@ -247,7 +258,7 @@ The three that matter most:
 - **Fix:** decode `unit`, choose the active sat keyset, and reject non-sat tokens.
 
 ### 2.5 Melt change outputs do not follow NUT-08 (reported)
-- [ ] Not started
+- [x] Done (2026-12-20, library 0.9.0). Paying sends enough blank outputs for the largest possible change and includes the mint's input fee when reserving; the fixed 3-sat margin is removed, so a whole balance can be paid out. Tests: `testAllChangeComesBackWhenTheFeeIsLowerThanReserved`, `testWholeBalanceCanBePaidOut`. Tested against `FakeMint` only: no Lightning payment has been made with this code on a real mint.
 - **Where:** `Lib/CocoCashuCore/Services/MintService.swift:113-116`.
 - **Problem:** the number of blank outputs is taken from the estimated change. If the
   real fee is lower, the mint may need more outputs than it was given and the excess is
@@ -263,7 +274,7 @@ The three that matter most:
   that form.
 
 ### 2.7 Crashes from untrusted values (checked for the fee case)
-- [ ] Not started
+- [x] Done (2026-12-20, library 0.9.0). Fee arithmetic saturates and cannot overflow; a keyset asking more than 100 sats per input is refused; `planOutputs` and `createToken` throw on non-positive or overflowing amounts. Tests: `testAbsurdFeeRateDoesNotOverflow`, `testMintWithAbsurdFeeRateIsRefusedWithoutTouchingFunds`, `testNonPositiveAmountsAreErrorsNotCrashes`.
 - **Where:** `Lib/CocoCashuCore/Models/Types.swift:125-129`;
   `Lib/CocoCashuCore/Engines/CocoBlindingEngine.swift:40-46`;
   `Lib/CocoCashuCore/Services/MintService.swift:105`.
@@ -272,14 +283,14 @@ The three that matter most:
 - **Fix:** overflow-checked arithmetic, a cap on the fee rate, and thrown errors.
 
 ### 2.8 The Pay scanner rejects `lightning:` codes (checked)
-- [ ] Not started
+- [x] Done (2026-12-20). Scanned, pasted and typed invoices all go through `MeltView.normalized` (trim, drop `lightning:`, lower case). Builds; not tried on a device.
 - **Where:** `App/MeltView.swift:97-99, 170-172`.
 - **Problem:** only Paste strips the `lightning:` prefix. Most wallets' invoice QR codes
   carry it, including this app's own, so scanning shows "Could not detect amount".
 - **Fix:** normalise the invoice in one place for scan, paste and typing.
 
 ### 2.9 The Pay sheet can be closed mid-payment (reported)
-- [ ] Not started
+- [x] Done (2026-12-20). The sheet cannot be closed while a payment runs and says it can take minutes; after a pending result the form is locked with a Done button; the mint's fee reserve is shown before Pay; History marks pending payments "Pending" and (with library 0.9.0) settles them as paid or failed. Builds; not tried on a device.
 - **Where:** `App/MeltView.swift:77-93, 113-155`.
 - **Problem:** a payment can take over three minutes with only a small spinner. Closing
   the sheet hides the outcome. After a pending result the Pay button is live again. The
@@ -295,7 +306,7 @@ The three that matter most:
   Fold into 1.2.
 
 ### 2.11 A stale mint choice makes every Send fail (checked)
-- [ ] Not started
+- [x] Done (2026-12-20). The choice is cleared after each send and ignored when that mint no longer holds funds.
 - **Where:** `App/WalletView.swift:41, 399, 553-566`.
 - **Problem:** `selectedMintURL` is never reset, and the picker hides when only one mint
   has funds. After emptying the chosen mint, Send fails until restart.

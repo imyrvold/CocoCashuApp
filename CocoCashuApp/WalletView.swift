@@ -801,7 +801,13 @@ struct WalletView: View {
         isProcessingEcash = true
         ecashError = nil
         
-        // Capture the picker choice before hopping to the background task.
+        // Capture the picker choice before hopping to the background task. A
+        // choice left over from an earlier send only counts while that mint
+        // still holds funds: the picker is hidden when one mint is left, so a
+        // stale choice could otherwise never be changed and every send failed.
+        if let selected = selectedMintURL, !wallet.mintBalances.contains(where: { $0.url == selected }) {
+            selectedMintURL = nil
+        }
         let chosenMintURL = selectedMintURL
 
         Task {
@@ -835,6 +841,7 @@ struct WalletView: View {
                 await showCreatedToken(token)
                 await MainActor.run {
                     self.sendAmountString = ""
+                    self.selectedMintURL = nil
                     self.isProcessingEcash = false
                 }
             } catch {
@@ -1143,6 +1150,8 @@ struct TransactionRow: View {
                 
                 if tx.status == .failed {
                     Text("Failed").font(.caption).foregroundStyle(.red)
+                } else if tx.status == .pending {
+                    Text("Pending").font(.caption).foregroundStyle(.orange)
                 } else if tx.fee > 0 {
                     Text("fee: \(tx.fee)").font(.caption).foregroundStyle(.secondary)
                 }
