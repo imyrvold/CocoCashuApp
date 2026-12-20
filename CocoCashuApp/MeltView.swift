@@ -81,11 +81,13 @@ struct MeltView: View {
                     Section {
                         Text("Amount: \(amt) sats")
                             .font(.headline)
-                        if let feeReserve {
+                        if let feeReserve, feeReserve > 0 {
                             Text("Lightning fee: up to \(feeReserve) sats")
                             Text("The mint sets this aside for routing. Whatever is not used comes back to your wallet.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                        } else if feeReserve != nil {
+                            Text("Lightning fee: none")
                         }
                     }
                 }

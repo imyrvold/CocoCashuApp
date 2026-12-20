@@ -114,7 +114,11 @@ The three that matter most:
   2.12. `swift test`: 120 passing.
 - App: 2.12 (prompt before accepting a token from an unfamiliar mint), 2.13 (privacy
   cover in its own window on iOS).
-- Phase 2 is done except for confirming 2.13 on a device.
+- Checked on an iPhone 17 the same day: the privacy cover over an open sheet (2.13),
+  the Pay sheet reading an upper-case `lightning:` invoice and showing the fee (2.8,
+  2.9, without paying), and the unfamiliar-mint prompt with a test-mint token (2.12).
+- Phase 2 is done. Still not done on a real mint: an actual Lightning payment with
+  the new change-output code (2.5).
 
 ---
 
@@ -327,7 +331,7 @@ The three that matter most:
   before swapping. Always show the per-mint breakdown.
 
 ### 2.13 The privacy cover does not cover sheets (checked that the cover is a root overlay)
-- [ ] Written, not confirmed (2026-12-20). On iOS a separate window above everything (`PrivacyShield`) is shown when a scene deactivates and removed when it activates. Checked in the simulator that it lifts when the app returns. Still to confirm on a device: that the app-switcher picture is covered while a sheet is open.
+- [x] Done (2026-12-20). On iOS a separate window above everything (`PrivacyShield`) is shown when a scene deactivates and removed when it activates. Confirmed on an iPhone 17: with the Send sheet open, the app-switcher card shows only the cover, and the app is usable again on return.
 - **Where:** `App/CocoCashuAppApp.swift:33-43`.
 - **Problem:** sheets sit above the root overlay, so the app-switcher snapshot can show
   a token QR or a typed seed phrase. The earlier plan lists this as fixed (M2).
