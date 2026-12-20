@@ -25,7 +25,8 @@ struct WalletView: View {
     @State private var paymentStatus: String? = nil
     @State private var paymentStatusIsError = false
 
-    private let activeMint = CashuBootstrap.defaultMint
+    /// The mint Lightning deposits go to (chosen on the Mints screen).
+    private var activeMint: URL { WalletSession.shared.depositMint }
 
     // Ecash State
     @State private var showSendSheet = false
@@ -58,6 +59,8 @@ struct WalletView: View {
     @State private var urProgress: Double?
 #if os(iOS)
     @State private var nfc = NFCService()
+    /// What the last write to an NFC card did, shown under the token.
+    @State private var nfcNote: String?
 #endif
     
     @State private var showingMelt = false
@@ -91,13 +94,14 @@ struct WalletView: View {
                         // mint (e.g. Minibits) stores its proofs under that mint,
                         // and showing only the default mint made those funds
                         // invisible even though they were safely received.
-                        (Text("\(wallet.totalBalance)")
+                        let amount = Text("\(wallet.totalBalance)")
                             .font(.system(size: 48, weight: .bold, design: .rounded))
                             .foregroundStyle(.white)
-                        + Text(" sats")
+                        let unit = Text(" sats")
                             .font(.title2)
-                            .foregroundStyle(.white.opacity(0.9)))
-                        .privacySensitive()
+                            .foregroundStyle(.white.opacity(0.9))
+                        Text("\(amount)\(unit)")
+                            .privacySensitive()
 
                         // Per-mint breakdown, always: ecash is a claim on one
                         // particular mint, so it should be clear which.
@@ -245,7 +249,7 @@ struct WalletView: View {
                 }
             }
             .navigationDestination(isPresented: $showBackup) {
-                BackupView(wallet: wallet, activeMint: activeMint)
+                BackupView(wallet: wallet)
             }
         }
         // Invoice sheet for the deposit being shown.
@@ -283,6 +287,9 @@ struct WalletView: View {
             Text("Mint Tokens").font(.headline)
             Text("Enter the amount you want to receive.")
                 .foregroundStyle(.secondary)
+            Text("Deposit to \(activeMint.host ?? activeMint.absoluteString)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             
             TextField("Amount", text: $mintAmountString)
 #if os(iOS)
@@ -306,14 +313,14 @@ struct WalletView: View {
                         startMintingProcess()
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(Int64(mintAmountString) == nil)
+                    .disabled(Self.positiveAmount(mintAmountString) == nil)
                 }
             }
         }
         .padding()
         .frame(minWidth: 300, minHeight: 200)
 #if os(iOS)
-        .presentationDetents([.height(250)])
+        .presentationDetents([.height(280)])
 #endif
     }
     
@@ -360,7 +367,7 @@ struct WalletView: View {
     // MARK: - Logic
     
     private func startMintingProcess() {
-        guard let amount = Int64(mintAmountString), amount > 0 else { return }
+        guard let amount = Self.positiveAmount(mintAmountString) else { return }
         isRequestingQuote = true
         mintError = nil
         
@@ -455,6 +462,25 @@ struct WalletView: View {
         }
     }
     
+    /// The whole number of sats in an amount field, or nil for anything that is
+    /// not a positive whole number ("0", "-5", "1.5", "abc", empty).
+    static func positiveAmount(_ text: String) -> Int64? {
+        guard let amount = Int64(text.trimmingCharacters(in: .whitespaces)), amount > 0 else { return nil }
+        return amount
+    }
+
+    /// A token or payment request as typed, pasted or scanned, without the
+    /// surrounding space and the `cashu:` / `web+cashu://` link prefix some
+    /// wallets put in front.
+    static func withoutCashuScheme(_ text: String) -> String {
+        var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["web+cashu://", "cashu://", "cashu:"] where value.lowercased().hasPrefix(prefix) {
+            value = String(value.dropFirst(prefix.count))
+            break
+        }
+        return value
+    }
+
     // Balance math and per-mint breakdown live in ObservableWallet
     // (wallet.totalBalance / wallet.mintBalances); this view only renders them.
     
@@ -505,6 +531,12 @@ struct WalletView: View {
                         writeTokenToCard(token)
                     } label: {
                         Label("Write to NFC card", systemImage: "wave.3.right")
+                    }
+                    if let nfcNote {
+                        Text(nfcNote)
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                            .multilineTextAlignment(.center)
                     }
                 }
 #endif
@@ -591,7 +623,7 @@ struct WalletView: View {
                     createToken()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(isProcessingEcash || Int64(sendAmountString) == nil)
+                .disabled(isProcessingEcash || Self.positiveAmount(sendAmountString) == nil)
             }
         }
         .padding()
@@ -777,8 +809,7 @@ struct WalletView: View {
     /// One camera frame from the receive scanner. Returns true when scanning
     /// should stop (complete token/request captured).
     private func handleScannedFrame(_ scanned: String) -> Bool {
-        let value = scanned.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "cashu:", with: "", options: .caseInsensitive)
+        let value = Self.withoutCashuScheme(scanned)
 
         if URDecoder.isUR(value) {
             // Multi-part animated QR: accumulate frames until the fountain
@@ -794,8 +825,7 @@ struct WalletView: View {
                 ecashError = "Animated QR decoded, but its contents aren't a Cashu token."
                 return true
             }
-            tokenInput = token.trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "cashu:", with: "", options: .caseInsensitive)
+            tokenInput = Self.withoutCashuScheme(token)
             claimToken()
             return true
         }
@@ -808,7 +838,7 @@ struct WalletView: View {
 #endif
     
     private func createToken() {
-        guard let amt = Int64(sendAmountString), amt > 0 else { return }
+        guard let amt = Self.positiveAmount(sendAmountString) else { return }
         
         isProcessingEcash = true
         ecashError = nil
@@ -869,6 +899,9 @@ struct WalletView: View {
     /// already saved it; if that save failed it is held in memory instead, so it
     /// is shown either way.
     private func showCreatedToken(_ token: String) async {
+#if os(iOS)
+        nfcNote = nil   // belongs to the previous token
+#endif
         await wallet.refreshOutgoingTokens()
         if !wallet.outgoingTokens.contains(where: { $0.token == token }) {
             unsavedToken = token
@@ -935,7 +968,8 @@ struct WalletView: View {
         // first and fails with "already spent" once the first swap lands.
         guard !isProcessingEcash else { return }
 
-        var cleanToken = tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A pasted `cashu:` link is the same thing as a scanned one.
+        var cleanToken = Self.withoutCashuScheme(tokenInput)
         guard !cleanToken.isEmpty else { return }
 
         // Pasted UR strings: a single-part `ur:bytes/…` unwraps to the token
@@ -949,7 +983,7 @@ struct WalletView: View {
                     ecashError = "This UR doesn't contain a Cashu token."
                     return
                 }
-                cleanToken = inner.trimmingCharacters(in: .whitespacesAndNewlines)
+                cleanToken = Self.withoutCashuScheme(inner)
             } catch {
                 ecashError = (error as? BCURError)?.errorDescription ?? error.localizedDescription
                 return
@@ -1075,11 +1109,13 @@ struct WalletView: View {
     /// Write the created token onto a writable NFC card (an offline bearer card).
     private func writeTokenToCard(_ token: String) {
         ecashError = nil
+        nfcNote = nil
         nfc.writeToken(
             token,
             onSuccess: {
                 let generator = UINotificationFeedbackGenerator()
                 generator.notificationOccurred(.success)
+                nfcNote = "Written to the card and read back. The card now carries this token: mark it as shared once you have handed the card over."
             },
             onError: { message in
                 ecashError = message

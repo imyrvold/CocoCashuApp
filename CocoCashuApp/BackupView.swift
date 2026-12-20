@@ -1,5 +1,4 @@
 import SwiftUI
-import LocalAuthentication
 import CocoCashuUI
 import CocoCashuCore
 
@@ -8,8 +7,8 @@ struct BackupView: View {
     @State private var isRevealed = false
     @State private var copied = false
     @State private var isScanning = false
-    @State private var isRestoring = false
     @State private var showAlert = false
+    @State private var alertTitle = "Scan Complete"
     @State private var alertMessage = ""
     @State private var showImportSheet = false
     @State private var showResetConfirm = false
@@ -17,7 +16,6 @@ struct BackupView: View {
     @State private var customMintURL = ""
     @Environment(\.scenePhase) private var scenePhase
     let wallet: ObservableWallet
-    let activeMint: URL
 
     var body: some View {
         List {
@@ -148,6 +146,16 @@ struct BackupView: View {
             }
             
             Section {
+                NavigationLink {
+                    MintsView(wallet: wallet)
+                } label: {
+                    Label("Mints", systemImage: "building.columns")
+                }
+            } footer: {
+                Text("Add a mint, or choose the mint that Lightning deposits go to.")
+            }
+
+            Section {
                 Button {
                     showImportSheet = true
                 } label: {
@@ -158,7 +166,7 @@ struct BackupView: View {
                 Button {
                     showClearConfirm = true
                 } label: {
-                    Label("Clear Balance (Keep Wallet)", systemImage: "trash")
+                    Label("Clear Balance (Keep Recovery Phrase)", systemImage: "trash")
                         .foregroundStyle(.red)
                 }
 
@@ -171,8 +179,10 @@ struct BackupView: View {
             } header: {
                 Text("Danger Zone")
             } footer: {
-                Text("Clear Balance removes local proofs but keeps your seed and derivation counter (safe). Reset Wallet generates a brand-new seed — only its recovery phrase can restore any future funds.")
+                Text("Clear Balance deletes the tokens stored on this device but keeps your recovery phrase, so a scan can usually find them again. Reset Wallet also deletes the recovery phrase: funds that are not backed up are lost for good. Each of these asks for Face ID or your passcode.")
             }
+            // A scan that is still writing restored tokens must finish first.
+            .disabled(isScanning)
         }
         .navigationTitle("Backup")
         // Don't leave the 12 words sitting in view/state once the user navigates
@@ -182,51 +192,63 @@ struct BackupView: View {
             if phase != .active { hideSeed() }
         }
         .sheet(isPresented: $showImportSheet) {
-            ImportWalletView()
+            ImportWalletView(stake: stake)
         }
-        .alert("Scan Complete", isPresented: $showAlert) {
+        .alert(alertTitle, isPresented: $showAlert) {
             Button("OK", role: .cancel) { }
         } message: {
             Text(alertMessage)
         }
-        .alert("Clear Balance?", isPresented: $showClearConfirm) {
+        .alert("Clear the balance on this device?", isPresented: $showClearConfirm) {
             Button("Cancel", role: .cancel) { }
-            Button("Clear & Quit", role: .destructive) {
-                CashuBootstrap.clearBalance()
-                exit(0)
+            Button("Clear Balance", role: .destructive) {
+                afterAuthentication("Authenticate to clear the wallet balance") {
+                    await WalletSession.shared.clearBalance()
+                }
             }
         } message: {
-            Text("This deletes the proofs stored on this device. Your seed and counter are kept. The app will close — reopen it to continue.")
+            Text("\(stake)\n\nThe tokens are deleted from this device. Your recovery phrase is kept, and Scan for Lost Funds can usually find them again at your mints.")
         }
-        .alert("Reset Wallet?", isPresented: $showResetConfirm) {
+        .alert("Reset this wallet?", isPresented: $showResetConfirm) {
             Button("Cancel", role: .cancel) { }
-            Button("Reset & Quit", role: .destructive) {
-                CashuBootstrap.resetWalletNewSeed()
-                exit(0)
+            Button("Delete Wallet", role: .destructive) {
+                afterAuthentication("Authenticate to delete this wallet") {
+                    await WalletSession.shared.resetWithNewSeed()
+                }
             }
         } message: {
-            Text("This permanently deletes the current seed and all local funds, then generates a NEW wallet on next launch. Back up your recovery phrase first if you need it. The app will close — reopen it to start fresh.")
+            Text("\(stake)\n\nReset deletes the recovery phrase, the tokens, the history and any deposit in progress from this device, and starts a new, empty wallet. Unless you have written down the 12 words, these funds cannot be recovered.")
         }
     }
-    
-    private func revealSeed() {
-        // The seed is total wallet control: require the device owner
-        // (FaceID/TouchID with passcode fallback) before showing it. Without this,
-        // anyone holding the unlocked phone reads the 12 words in two taps.
-        let context = LAContext()
-        var authError: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
-            // No passcode set on the device — nothing to authenticate against.
-            // Reveal (the device itself is unprotected; that is the user's choice).
-            loadAndShowSeed()
-            return
+
+    /// What a destructive action puts at risk, in plain numbers.
+    private var stake: String {
+        var lines = ["This wallet holds \(wallet.totalBalance) sats."]
+        let deposits = wallet.openDeposits.count
+        if deposits > 0 {
+            lines.append(deposits == 1 ? "1 deposit is still in progress." : "\(deposits) deposits are still in progress.")
         }
-        context.evaluatePolicy(.deviceOwnerAuthentication,
-                               localizedReason: "Authenticate to reveal your recovery phrase") { success, _ in
-            guard success else { return }
-            Task { @MainActor in
-                loadAndShowSeed()
-            }
+        let unshared = wallet.outgoingTokens.map(\.amount).reduce(0, +)
+        if unshared > 0 {
+            lines.append("An unshared token holds another \(unshared) sats.")
+        }
+        return lines.joined(separator: " ")
+    }
+
+    /// Run `action` only once the device owner has authenticated.
+    private func afterAuthentication(_ reason: String, _ action: @escaping @MainActor () async -> Void) {
+        Task {
+            guard await DeviceAuth.confirm(reason: reason) else { return }
+            await action()
+        }
+    }
+
+    private func revealSeed() {
+        // The seed is total wallet control: require the device owner before
+        // showing it. Without this, anyone holding the unlocked phone reads the
+        // 12 words in two taps.
+        afterAuthentication("Authenticate to reveal your recovery phrase") {
+            loadAndShowSeed()
         }
     }
 
@@ -261,9 +283,12 @@ struct BackupView: View {
                     }
                     return "\(label): scan failed (\(o.errorDescription ?? "unknown error"))"
                 }
+                let failed = outcomes.filter { $0.restored == nil }.count
+                alertTitle = failed == 0 ? "Scan Complete" : (failed == outcomes.count ? "Scan Failed" : "Scan Incomplete")
                 alertMessage = "Restored \(total) token(s) across \(outcomes.count) mint(s).\n\n" + lines.joined(separator: "\n")
             } catch {
-                alertMessage = "Error: \(error.localizedDescription)"
+                alertTitle = "Scan Failed"
+                alertMessage = error.localizedDescription
             }
             showAlert = true
             isScanning = false

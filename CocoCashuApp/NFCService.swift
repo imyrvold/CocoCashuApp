@@ -1,6 +1,6 @@
 import Foundation
 #if os(iOS)
-import CoreNFC
+@preconcurrency import CoreNFC
 
 /// NFC read/write of Cashu tokens via NDEF records, using `NFCTagReaderSession`.
 ///
@@ -25,154 +25,188 @@ import CoreNFC
 /// TAG only, and NFCReaderUsageDescription. Until the capability is present,
 /// `isAvailable` is false and the calls no-op gracefully.
 @MainActor
-final class NFCService: NSObject {
+final class NFCService {
     static var isAvailable: Bool { NFCTagReaderSession.readingAvailable }
 
-    private var session: NFCTagReaderSession?
-    private var onToken: ((String) -> Void)?
-    private var onError: ((String) -> Void)?
-    private var tokenToWrite: String?
+    /// The NFC sheet currently up, if any.
+    private var run: NFCRun?
 
     /// Present the system NFC sheet and read a Cashu token from the first tag
     /// that carries one (in an NDEF text or URI record).
     func readToken(onToken: @escaping (String) -> Void, onError: @escaping (String) -> Void) {
-        guard Self.isAvailable else {
-            onError("NFC is not available on this device.")
-            return
-        }
-        self.onToken = onToken
-        self.onError = onError
-        self.tokenToWrite = nil
-        beginSession(alertMessage: "Hold your iPhone near the Cashu card or tag.")
+        start(.read, alertMessage: "Hold your iPhone near the Cashu card or tag.", onSuccess: onToken, onError: onError)
     }
 
     /// Present the system NFC sheet and write `token` onto the first writable
-    /// NDEF tag tapped (creates an offline bearer "Cashu card").
+    /// NDEF tag tapped (creates an offline bearer "Cashu card"). Success is
+    /// reported only after the card has been read back and holds the token.
     func writeToken(_ token: String, onSuccess: @escaping () -> Void, onError: @escaping (String) -> Void) {
+        start(.write(token), alertMessage: "Hold your iPhone near a writable NFC card to load the token.",
+              onSuccess: { _ in onSuccess() }, onError: onError)
+    }
+
+    private func start(_ job: NFCRun.Job, alertMessage: String,
+                       onSuccess: @escaping (String) -> Void, onError: @escaping (String) -> Void) {
         guard Self.isAvailable else {
             onError("NFC is not available on this device.")
             return
         }
-        self.tokenToWrite = token
-        self.onToken = { _ in onSuccess() }
-        self.onError = onError
-        beginSession(alertMessage: "Hold your iPhone near a writable NFC card to load the token.")
-    }
-
-    private func beginSession(alertMessage: String) {
-        // .iso14443 covers NTAG/MiFare cards and Android HCE; .iso15693 covers
-        // vicinity tags. Both families' tag objects conform to NFCNDEFTag.
-        session = NFCTagReaderSession(pollingOption: [.iso14443, .iso15693], delegate: self, queue: nil)
-        session?.alertMessage = alertMessage
-        session?.begin()
-    }
-
-    /// The concrete tag behind an `NFCTag`, as an NDEF-capable tag.
-    nonisolated private static func ndefTag(from tag: NFCTag) -> NFCNDEFTag? {
-        switch tag {
-        case .miFare(let t): return t
-        case .iso7816(let t): return t
-        case .iso15693(let t): return t
-        case .feliCa(let t): return t
-        @unknown default: return nil
-        }
-    }
-
-    nonisolated private static func token(in message: NFCNDEFMessage) -> String? {
-        for record in message.records {
-            // Text record: [status byte][lang code][UTF-8 text]
-            if record.typeNameFormat == .nfcWellKnown,
-               let type = String(data: record.type, encoding: .utf8) {
-                if type == "T" {
-                    let payload = record.payload
-                    guard payload.count > 1 else { continue }
-                    let langLen = Int(payload[0] & 0x3F)
-                    let textStart = 1 + langLen
-                    if payload.count > textStart,
-                       let text = String(data: payload.subdata(in: textStart..<payload.count), encoding: .utf8),
-                       isCashuToken(text) {
-                        return text
-                    }
-                } else if type == "U", let uri = record.wellKnownTypeURIPayload()?.absoluteString {
-                    // URI record, possibly a cashu:<token> scheme.
-                    let stripped = uri.replacingOccurrences(of: "cashu:", with: "")
-                    if isCashuToken(stripped) { return stripped }
-                }
+        // A sheet that is somehow still up belongs to an earlier request; its
+        // result no longer matters to anyone.
+        run?.abandon()
+        let run = NFCRun(job: job) { [weak self] run, outcome in
+            // Each sheet reports to its own callbacks, and only the current
+            // one may clear `run`: a late callback from an old sheet cannot
+            // disturb a newer one.
+            if self?.run === run { self?.run = nil }
+            switch outcome {
+            case .success(let token): onSuccess(token)
+            case .failure(let message): onError(message)
+            case .cancelled: break
             }
         }
-        return nil
-    }
-
-    nonisolated private static func isCashuToken(_ s: String) -> Bool {
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.hasPrefix("cashuA") || t.hasPrefix("cashuB")
+        self.run = run
+        run.begin(alertMessage: alertMessage)
     }
 }
 
-extension NFCService: NFCTagReaderSessionDelegate {
-    nonisolated func tagReaderSessionDidBecomeActive(_ session: NFCTagReaderSession) {}
+/// One showing of the system NFC sheet. What it is for (read, or write this
+/// token) is fixed when it is created, so a tag detected late can never be
+/// handled with the settings of a later request. Reports exactly once.
+private final class NFCRun: NSObject, NFCTagReaderSessionDelegate, @unchecked Sendable {
+    enum Job {
+        case read
+        case write(String)
+    }
 
-    nonisolated func tagReaderSession(_ session: NFCTagReaderSession, didInvalidateWithError error: Error) {
-        Task { @MainActor in
-            // User-cancel isn't a real error.
-            let nfcErr = error as? NFCReaderError
-            if nfcErr?.code != .readerSessionInvalidationErrorUserCanceled {
-                self.onError?(error.localizedDescription)
-            }
-            self.session = nil
+    enum Outcome {
+        case success(String)
+        case failure(String)
+        /// The user closed the sheet, or a newer request replaced this one.
+        case cancelled
+    }
+
+    private let job: Job
+    private let onEnd: @MainActor (NFCRun, Outcome) -> Void
+    private var session: NFCTagReaderSession?
+    private let lock = NSLock()
+    private var ended = false
+
+    init(job: Job, onEnd: @escaping @MainActor (NFCRun, Outcome) -> Void) {
+        self.job = job
+        self.onEnd = onEnd
+    }
+
+    func begin(alertMessage: String) {
+        // .iso14443 covers NTAG/MiFare cards and Android HCE; .iso15693 covers
+        // vicinity tags. Both families' tag objects conform to NFCNDEFTag.
+        let session = NFCTagReaderSession(pollingOption: [.iso14443, .iso15693], delegate: self, queue: nil)
+        self.session = session
+        session?.alertMessage = alertMessage
+        session?.begin()
+        if session == nil { end(.failure("NFC could not be started.")) }
+    }
+
+    /// Replaced by a newer request: close the sheet without reporting.
+    func abandon() {
+        lock.lock(); ended = true; lock.unlock()
+        session?.invalidate()
+    }
+
+    private func end(_ outcome: Outcome) {
+        lock.lock()
+        let first = !ended
+        ended = true
+        lock.unlock()
+        guard first else { return }
+        Task { @MainActor in self.onEnd(self, outcome) }
+    }
+
+    private func succeed(_ session: NFCTagReaderSession, _ message: String, token: String) {
+        session.alertMessage = message
+        session.invalidate()
+        end(.success(token))
+    }
+
+    private func fail(_ session: NFCTagReaderSession, _ message: String) {
+        session.invalidate(errorMessage: message)
+        end(.failure(message))
+    }
+
+    // MARK: NFCTagReaderSessionDelegate
+
+    func tagReaderSessionDidBecomeActive(_ session: NFCTagReaderSession) {}
+
+    func tagReaderSession(_ session: NFCTagReaderSession, didInvalidateWithError error: Error) {
+        // Also arrives after `succeed` and `fail`; `end` ignores it then.
+        if (error as? NFCReaderError)?.code == .readerSessionInvalidationErrorUserCanceled {
+            end(.cancelled)
+        } else {
+            end(.failure(error.localizedDescription))
         }
     }
 
-    nonisolated func tagReaderSession(_ session: NFCTagReaderSession, didDetect tags: [NFCTag]) {
-        guard let tag = tags.first, let ndef = NFCService.ndefTag(from: tag) else {
-            session.invalidate(errorMessage: "This tag type isn't supported.")
+    func tagReaderSession(_ session: NFCTagReaderSession, didDetect tags: [NFCTag]) {
+        guard tags.count == 1, let tag = tags.first else {
+            // Writing money to "one of the cards nearby" is not acceptable.
+            session.alertMessage = "More than one tag found. Hold only one near the iPhone."
+            session.restartPolling()
             return
         }
-        let writeToken = Task { @MainActor in self.tokenToWrite }
+        guard let ndef = NFCToken.ndefTag(from: tag) else {
+            fail(session, "This tag type isn't supported.")
+            return
+        }
+        let link = Link(session: session, tag: ndef)
         session.connect(to: tag) { error in
             if let error {
-                session.invalidate(errorMessage: error.localizedDescription)
+                self.fail(link.session, error.localizedDescription)
                 return
             }
-            Task {
-                let pending = await writeToken.value
-                if let pending {
-                    Self.write(pending, to: ndef, session: session) { [weak self] result in
-                        Task { @MainActor in
-                            switch result {
-                            case .success: session.alertMessage = "Token written."; session.invalidate(); self?.onToken?("")
-                            case .failure(let e): session.invalidate(errorMessage: e.localizedDescription)
-                            }
-                        }
-                    }
-                } else {
-                    ndef.readNDEF { [weak self] message, _ in
-                        Task { @MainActor in
-                            if let message, let token = NFCService.token(in: message) {
-                                session.alertMessage = "Token received."
-                                session.invalidate()
-                                self?.onToken?(token)
-                            } else {
-                                session.invalidate(errorMessage: "No Cashu token found on this tag.")
-                            }
-                        }
-                    }
-                }
+            switch self.job {
+            case .read: self.read(link)
+            case .write(let token): self.write(token, link)
             }
         }
     }
 
-    nonisolated private static func write(_ token: String, to tag: NFCNDEFTag, session: NFCTagReaderSession,
-                              completion: @escaping (Result<Void, Error>) -> Void) {
-        let payload = NFCNDEFPayload.wellKnownTypeTextPayload(string: token, locale: Locale(identifier: "en"))
-        guard let payload else {
-            completion(.failure(NSError(domain: "NFC", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not encode token."])))
+    /// The session and the connected tag, passed between CoreNFC's completion
+    /// handlers. CoreNFC's classes are not marked Sendable; they are only ever
+    /// touched from the session's own callback queue here.
+    private struct Link: @unchecked Sendable {
+        let session: NFCTagReaderSession
+        let tag: NFCNDEFTag
+        var message: NFCNDEFMessage?
+    }
+
+    private func read(_ link: Link) {
+        link.tag.readNDEF { message, _ in
+            if let message, let token = NFCToken.token(in: message) {
+                self.succeed(link.session, "Token received.", token: token)
+            } else {
+                self.fail(link.session, "No Cashu token found on this tag.")
+            }
+        }
+    }
+
+    private func write(_ token: String, _ bare: Link) {
+        let session = bare.session, tag = bare.tag
+        guard let payload = NFCNDEFPayload.wellKnownTypeTextPayload(string: token, locale: Locale(identifier: "en")) else {
+            fail(session, "Could not encode token.")
             return
         }
-        let message = NFCNDEFMessage(records: [payload])
-        tag.queryNDEFStatus { status, capacity, _ in
+        var link = bare
+        link.message = NFCNDEFMessage(records: [payload])
+        let ready = link
+        tag.queryNDEFStatus { status, capacity, error in
+            let session = ready.session, tag = ready.tag
+            guard let message = ready.message else { return }
+            if let error {
+                self.fail(session, error.localizedDescription)
+                return
+            }
             guard status == .readWrite else {
-                completion(.failure(NSError(domain: "NFC", code: -2, userInfo: [NSLocalizedDescriptionKey: "This tag is not writable."])))
+                self.fail(session, "This tag is not writable.")
                 return
             }
             guard message.length <= capacity else {
@@ -182,19 +216,71 @@ extension NFCService: NFCTagReaderSessionDelegate {
                 // token, since even an NTAG215 (≈492 B usable) overflows on large
                 // ones. Above NTAG216, no sticker fits — fall back to QR/copy.
                 let need = message.length
-                let advice: String
-                if need <= 872 {
-                    advice = "Use an NTAG216 (888-byte) card."
-                } else {
-                    advice = "This token is too large for any NTAG card — share it by QR or copy instead."
-                }
-                completion(.failure(NSError(domain: "NFC", code: -3, userInfo: [NSLocalizedDescriptionKey: "This card holds \(capacity) bytes but the token needs \(need). \(advice)"])))
+                let advice = need <= 872
+                    ? "Use an NTAG216 (888-byte) card."
+                    : "This token is too large for any NTAG card. Share it by QR or copy instead."
+                self.fail(session, "This card holds \(capacity) bytes but the token needs \(need). \(advice)")
                 return
             }
             tag.writeNDEF(message) { error in
-                if let error { completion(.failure(error)) } else { completion(.success(())) }
+                let session = ready.session, tag = ready.tag
+                if let error {
+                    self.fail(session, error.localizedDescription)
+                    return
+                }
+                // Read it back. The card is about to be handed over as money,
+                // so "the write call returned" is not enough.
+                tag.readNDEF { written, _ in
+                    let session = ready.session
+                    if let written, NFCToken.token(in: written) == token {
+                        self.succeed(session, "Token written and checked.", token: token)
+                    } else {
+                        self.fail(session, "The card did not return the token after writing. Do not hand it over. Try again, or use another card.")
+                    }
+                }
             }
         }
+    }
+}
+
+/// Finding a Cashu token in what a tag holds.
+enum NFCToken {
+    /// The concrete tag behind an `NFCTag`, as an NDEF-capable tag.
+    static func ndefTag(from tag: NFCTag) -> NFCNDEFTag? {
+        switch tag {
+        case .miFare(let t): return t
+        case .iso7816(let t): return t
+        case .iso15693(let t): return t
+        case .feliCa(let t): return t
+        @unknown default: return nil
+        }
+    }
+
+    static func token(in message: NFCNDEFMessage) -> String? {
+        for record in message.records {
+            guard record.typeNameFormat == .nfcWellKnown,
+                  let type = String(data: record.type, encoding: .utf8) else { continue }
+            if type == "T" {
+                // Text record: [status byte][language code][text]
+                let payload = record.payload
+                guard payload.count > 1 else { continue }
+                let textStart = 1 + Int(payload[payload.startIndex] & 0x3F)
+                guard payload.count > textStart,
+                      let text = String(data: payload.dropFirst(textStart), encoding: .utf8) else { continue }
+                if let token = cashuToken(text) { return token }
+            } else if type == "U", let uri = record.wellKnownTypeURIPayload()?.absoluteString {
+                // URI record, possibly a cashu:<token> link.
+                if let token = cashuToken(uri) { return token }
+            }
+        }
+        return nil
+    }
+
+    /// `text` as a bare token (link prefix and surrounding space removed), or
+    /// nil if it is not a Cashu token.
+    static func cashuToken(_ text: String) -> String? {
+        let token = WalletView.withoutCashuScheme(text)
+        return token.hasPrefix("cashuA") || token.hasPrefix("cashuB") ? token : nil
     }
 }
 #endif

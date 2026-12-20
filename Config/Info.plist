@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  Merged into the generated Info.plist (the other keys are INFOPLIST_KEY_
+	  build settings). Kept outside the CocoCashuApp folder so the folder's
+	  automatic membership does not also copy it as a resource.
+
+	  The NDEF application (NFC Forum Type 4). iOS only reports an ISO 7816
+	  tag, which is what an Android wallet acting as a tag is, when its
+	  application identifier is listed here.
+	-->
+	<key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key>
+	<array>
+		<string>D2760000850101</string>
+	</array>
+</dict>
+</plist>

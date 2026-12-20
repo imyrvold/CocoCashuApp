@@ -2,7 +2,9 @@ import SwiftUI
 import AVFoundation
 
 #if os(iOS)
-struct QRScannerView: UIViewControllerRepresentable {
+/// The QR scanner screen: the camera, a Cancel button, and an explanation
+/// instead of a black screen when the camera cannot be used.
+struct QRScannerView: View {
     @Binding var isPresenting: Bool
     var foundCode: (String) -> Void
     /// Continuous mode, for ANIMATED (multi-part BC-UR) QR codes: called for
@@ -10,6 +12,74 @@ struct QRScannerView: UIViewControllerRepresentable {
     /// keep scanning. When nil (default), the scanner is single-shot: the first
     /// code is delivered to `foundCode` and the scanner closes.
     var processFrame: ((String) -> Bool)? = nil
+
+    private enum Access { case checking, granted, denied, noCamera }
+    @State private var access = Access.checking
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            switch access {
+            case .checking:
+                ProgressView().tint(.white)
+            case .granted:
+                CameraScanner(isPresenting: $isPresenting, foundCode: foundCode, processFrame: processFrame)
+                    .ignoresSafeArea()
+            case .denied:
+                explanation(
+                    "Camera access is off",
+                    "Scanning needs the camera. Allow it for this app in Settings, or paste the code instead.",
+                    showSettings: true)
+            case .noCamera:
+                explanation("No camera available", "Paste the code instead.", showSettings: false)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            Button("Cancel") { isPresenting = false }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.black.opacity(0.55), in: Capsule())
+                .foregroundStyle(.white)
+                .padding()
+        }
+        .task { access = await Self.resolveAccess() }
+    }
+
+    private func explanation(_ title: String, _ detail: String, showSettings: Bool) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "camera.fill")
+                .font(.largeTitle)
+                .accessibilityHidden(true)
+            Text(title).font(.headline)
+            Text(detail)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+            if showSettings, let settings = URL(string: UIApplication.openSettingsURLString) {
+                Button("Open Settings") { UIApplication.shared.open(settings) }
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 4)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(32)
+    }
+
+    private static func resolveAccess() async -> Access {
+        guard AVCaptureDevice.default(for: .video) != nil else { return .noCamera }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: return .granted
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .video) ? .granted : .denied
+        default: return .denied
+        }
+    }
+}
+
+/// The camera itself. Only created once camera access has been granted.
+private struct CameraScanner: UIViewControllerRepresentable {
+    @Binding var isPresenting: Bool
+    var foundCode: (String) -> Void
+    var processFrame: ((String) -> Bool)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -25,13 +95,13 @@ struct QRScannerView: UIViewControllerRepresentable {
     
     // MARK: - Coordinator (The Bridge)
     class Coordinator: NSObject, AVCaptureMetadataOutputObjectsDelegate {
-        let parent: QRScannerView
+        let parent: CameraScanner
         // The delegate fires once per camera frame; without this the same code
         // would be delivered many times, invoking the caller's handler (e.g.
         // claimToken) repeatedly — a duplicate claim that races the first.
         private var didFind = false
 
-        init(parent: QRScannerView) {
+        init(parent: CameraScanner) {
             self.parent = parent
         }
 
@@ -114,14 +184,17 @@ class ScannerViewController: UIViewController {
 
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        if let connection = previewLayer?.connection, connection.isVideoOrientationSupported {
-             // Handle rotation
-            let orientation = view.window?.windowScene?.interfaceOrientation ?? .portrait
-            switch orientation {
-                case .landscapeLeft: connection.videoOrientation = .landscapeLeft
-                case .landscapeRight: connection.videoOrientation = .landscapeRight
-                case .portraitUpsideDown: connection.videoOrientation = .portraitUpsideDown
-                default: connection.videoOrientation = .portrait
+        if let connection = previewLayer?.connection {
+            // Keep the preview upright as the interface rotates (back camera).
+            let angle: CGFloat
+            switch view.window?.windowScene?.effectiveGeometry.interfaceOrientation ?? .portrait {
+            case .landscapeLeft: angle = 180
+            case .landscapeRight: angle = 0
+            case .portraitUpsideDown: angle = 270
+            default: angle = 90
+            }
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
             }
         }
         previewLayer?.frame = view.layer.bounds

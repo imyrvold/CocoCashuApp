@@ -10,8 +10,9 @@ import CocoCashuUI
 
 @main
 struct CocoCashuAppApp: App {
-    @State private var wallet: ObservableWallet?
-    @State private var launchError: Error?
+    // One session for every window: a second window (iPad, Mac) shows the same
+    // wallet, and a reset or import replaces it in all of them.
+    @State private var session = WalletSession.shared
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -24,19 +25,30 @@ struct CocoCashuAppApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if let wallet {
+                if let wallet = session.wallet {
+                    // A new wallet gets new screens: nothing typed or shown
+                    // for the old one carries over.
                     WalletView(wallet: wallet)
-                } else if let launchError {
-                    WalletLoadErrorView(error: launchError, retry: { Task { await openWallet() } })
+                        .id(ObjectIdentifier(wallet))
+                } else if let error = session.error {
+                    WalletLoadErrorView(error: error, retry: { Task { await session.open() } })
                 } else {
-                    ProgressView("Loading wallet…")
+                    ProgressView(session.status)
                 }
             }
             .task {
                 // `.task` runs once per window, so this asks for the shared
                 // wallet rather than building one: a second window (iPad) must
                 // not create a second wallet over the same files.
-                await openWallet()
+                await session.open()
+            }
+            .alert(session.notice?.title ?? "",
+                   isPresented: Binding(get: { session.notice != nil },
+                                        set: { if !$0 { session.notice = nil } }),
+                   presenting: session.notice) { _ in
+                Button("OK", role: .cancel) { }
+            } message: { notice in
+                Text(notice.message)
             }
             // Privacy screen: when the app resigns active, iOS snapshots the UI
             // for the app switcher (and writes it to disk). Cover the content so
@@ -58,16 +70,6 @@ struct CocoCashuAppApp: App {
         .alwaysOpenAtLaunch()
     }
 
-    private func openWallet() async {
-        launchError = nil
-        do {
-            wallet = try await CashuBootstrap.sharedWallet()
-        } catch {
-            // Fail closed, but visibly: no new seed, no empty store — and no
-            // crash loop either. The user sees why and can retry.
-            launchError = error
-        }
-    }
 }
 
 private extension Scene {

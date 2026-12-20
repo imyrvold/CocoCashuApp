@@ -4,12 +4,14 @@ import CocoCashuCore
 import CocoCashuUI
 
 /// The app's composition root, reduced to the two genuinely app-level choices:
-/// which mint is the default and where wallet files live. All wiring
+/// which mint a new wallet starts with and where wallet files live. All wiring
 /// (repositories, seed handling, engine, launch reconciliation) is done by the
 /// library's `CashuWalletFactory`.
 @MainActor
 enum CashuBootstrap {
-  static let defaultMint = URL(string: "https://cashu.cz")!
+  /// The mint a new wallet starts with. Only a starting value: the user picks
+  /// the mint for deposits on the Mints screen (see `WalletSession.depositMint`).
+  nonisolated static let defaultMint = URL(string: "https://cashu.cz")!
   static let storage = WalletStorage.standard()
 
   private static var walletTask: Task<ObservableWallet, Error>?
@@ -27,9 +29,9 @@ enum CashuBootstrap {
   /// (`WalletStorageError`). Nothing is created or overwritten in that case — the
   /// caller shows the error and lets the user retry. A failed attempt is not
   /// cached, so calling again tries again.
-  static func sharedWallet() async throws -> ObservableWallet {
+  static func sharedWallet(startingMint: URL = defaultMint) async throws -> ObservableWallet {
     if let walletTask { return try await walletTask.value }
-    let task = Task { try await CashuWalletFactory.makeWallet(defaultMint: defaultMint, storage: storage) }
+    let task = Task { try await CashuWalletFactory.makeWallet(defaultMint: startingMint, storage: storage) }
     walletTask = task
     do {
       return try await task.value
@@ -37,6 +39,15 @@ enum CashuBootstrap {
       walletTask = nil
       throw error
     }
+  }
+
+  /// Close the wallet for good, so its files can be reset or replaced while
+  /// the app keeps running. After this returns nothing the old wallet still
+  /// has in flight can write to disk, and `sharedWallet()` builds a new one.
+  static func closeWallet() async {
+    guard let task = walletTask else { return }
+    walletTask = nil
+    (try? await task.value)?.manager.close()
   }
 
   /// Move an unreadable wallet file out of the way (it is renamed, not deleted)
@@ -47,6 +58,9 @@ enum CashuBootstrap {
   }
 
   // MARK: - Reset
+  //
+  // Call these only on a closed wallet (`closeWallet()`), through
+  // `WalletSession`: an open wallet would write its in-memory state back.
 
   /// Clears the stored balance only. Keeps the seed AND the NUT-13 counter, so
   /// future derivations continue forward and never reuse blinded outputs.
@@ -55,7 +69,7 @@ enum CashuBootstrap {
   }
 
   /// Full wallet reset: wipes all wallet files and the seed from the Keychain.
-  /// On next launch a brand-new seed is generated with a fresh counter.
+  /// The next wallet opened generates a brand-new seed with a fresh counter.
   static func resetWalletNewSeed() {
     storage.resetForNewSeed()
     SeedManager.shared.deleteFromKeychain()

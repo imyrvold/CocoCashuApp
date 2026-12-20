@@ -120,6 +120,16 @@ The three that matter most:
 - Phase 2 is done. A real Lightning payment with the new change-output code (2.5)
   was made the same day and its change came back in full.
 
+**2026-12-20 — eighth batch (Phase 3), released as library 0.11.0; app pinned to it (exact).**
+
+- Library 0.11.0: a wallet can be closed for good (`StorageGate`, `CashuManager.close()`);
+  `addMint`, `registeredMints`, `forgetMint`, `MintSelection.parse`. `swift test`: 127 passing.
+- App: 3.1, 3.2, 3.7, 3.8 done; 3.3, 3.4 and 3.5 done as far as they can be without a
+  decision or hardware (see each item). App tests: 3 passing. No compiler warnings on
+  iOS or macOS.
+- Left in Phase 3: export-compliance answer, display name, minimum OS (decisions);
+  NFC on real hardware; the destructive actions with Face ID on a real device.
+
 ---
 
 ## Phase 1 — Paths that can lose or strand funds
@@ -343,7 +353,17 @@ The three that matter most:
 ## Phase 3 — Release and project configuration
 
 ### 3.1 Destructive actions need stronger guards, and `exit(0)` should go (checked for `exit(0)`)
-- [ ] Not started
+- [x] Done (2026-12-20). Reset, Clear Balance and Import each show what is at stake
+  (balance, deposits in progress, unshared tokens), ask for Face ID or the passcode, and
+  replace the wallet in the running process: `exit(0)` is gone. The library closes the old
+  wallet first (`StorageGate`), so work it still had in flight cannot write over the new
+  wallet's files. Import marks the wallet for a scan before touching the seed and reports
+  what the scan found. "(safe)" removed from Clear Balance. The unused `RestoreView`,
+  which replaced the seed with no confirmation, is deleted.
+  Evidence: on a simulator with 21 test sats at testnut: Clear Balance (0 sats, then Scan
+  restored 21), Reset (new seed, empty history), Import of the first seed ("Found 21
+  sats"), all in one process (same PID), each behind the passcode prompt. Library test
+  `testClosedWalletCannotWriteItsFilesBack`. Not tried on a real device with Face ID.
 - **Where:** `App/BackupView.swift:150-209`; `App/ImportWalletView.swift:78-100`.
 - **Problem:** Reset, Clear Balance and Import need two taps and no Face ID. Clear
   Balance is labelled "(safe)". All three end in `exit(0)`, which App Review can reject.
@@ -351,14 +371,18 @@ The three that matter most:
   in-process, and run the scan automatically after import.
 
 ### 3.2 Pin the library exactly and remove duplicate product references (checked)
-- [ ] Not started
+- [x] Done (2026-12-20). Exact version (0.11.0); one reference per product.
 - **Where:** `CocoCashuApp.xcodeproj/project.pbxproj:11-18, 67-76, 136-145, 683-686`.
 - **Problem:** the requirement is "up to next major from 0.1.0", which allows any 0.x;
   only `Package.resolved` holds 0.4.0. Each library product is listed four times.
 - **Fix:** exact version, and one reference per product.
 
 ### 3.3 App Store metadata (checked that the keys are absent)
-- [ ] Not started
+- [ ] Partly done (2026-12-20). Done: camera text, `PrivacyInfo.xcprivacy` (no tracking,
+  no collected data, UserDefaults reason CA92.1). The build number needs nothing: Xcode
+  Cloud sets it on every archive (builds 14 and 16 were uploaded that way).
+  Open, both Ivan's to decide: the export-compliance answer
+  (`ITSAppUsesNonExemptEncryption`) and the display name.
 - Add `ITSAppUsesNonExemptEncryption` after deciding the export-compliance answer.
 - Add a display name; the home screen currently shows "CocoCashuApp".
 - Correct the camera text, which mentions only Lightning invoices.
@@ -366,7 +390,12 @@ The three that matter most:
 - Automate the build number (`CURRENT_PROJECT_VERSION` is fixed at 1).
 
 ### 3.4 Deployment target and leftover settings (checked)
-- [ ] Not started
+- [ ] Partly done (2026-12-20). Done: one team ID (`NJVCTU6K2V`) everywhere; visionOS
+  leftovers removed (the target is iOS and macOS now, so the `#if os(macOS)` note below
+  no longer applies); `README.md` no longer ships in the bundle; local Xcode is a release
+  (27.3). Open: the minimum OS. The app compiles with an iOS 17 and an iOS 18 target but
+  has only ever run on 26, so it stays at 26.0 until Ivan decides and it is tested lower.
+  The Xcode version Xcode Cloud uses is set in App Store Connect and was not checked.
 - `IPHONEOS_DEPLOYMENT_TARGET = 26.0`, while the library needs iOS 17. Decide the real
   minimum.
 - Two team IDs: the app target uses `NJVCTU6K2V`, the project and test targets
@@ -378,7 +407,13 @@ The three that matter most:
   Xcode.
 
 ### 3.5 NFC service (checked for the warnings)
-- [ ] Not started
+- [ ] Code done (2026-12-20), hardware untested. No warnings left. Each NFC sheet is its
+  own object with a fixed job (read, or write this token) and reports once, so a late
+  callback cannot touch a newer sheet. A written token is read back before success is
+  reported, and the result is shown under the token. More than one tag in range is
+  refused. The NDEF application ID is listed in `Config/Info.plist` so ISO 7816 tags
+  (an Android wallet acting as a tag) are reported at all.
+  Open: none of this has been tried with a card or an Android phone.
 - **Where:** `App/NFCService.swift`.
 - 11 Swift 6 concurrency warnings; two are errors in Swift 6 mode.
 - Session bookkeeping: a late callback can clear a newer session; read/write mode is
@@ -395,7 +430,13 @@ The three that matter most:
   unreadable — retry" screen.
 
 ### 3.7 Scanner and input handling (reported)
-- [ ] Not started
+- [x] Done (2026-12-20). The scanner has a Cancel button and explains itself when the
+  camera is refused (with a Settings button) or missing. Amount fields accept only
+  positive whole numbers. `cashu:`, `cashu://` and `web+cashu://` prefixes are removed
+  from pasted, scanned and NFC tokens alike. The scan alert says "Scan Failed" or "Scan
+  Incomplete" when that is what happened. Evidence: app tests `InputHandlingTests`; the
+  no-camera screen and Cancel seen on the simulator. The camera-refused screen was not
+  seen (the simulator has no camera).
 - No message or Settings link when camera access is denied; no Cancel button
   (`App/QRScannerView.swift:84-93`).
 - Amount fields accept "0" and "-5" and then do nothing; Send lacks the number pad.
@@ -403,7 +444,13 @@ The three that matter most:
 - The scan alert is titled "Scan Complete" on errors (`App/BackupView.swift:248-271`).
 
 ### 3.8 Default mint is a single point of failure (checked)
-- [ ] Not started
+- [x] Done (2026-12-20). Settings has a Mints screen: balances per mint, the mint for
+  deposits (saved; `cashu.cz` is only the starting value), add a mint (stored only if it
+  answers with a usable sat keyset), remove a mint (refused while funds, deposits,
+  unshared tokens or unsettled requests depend on it). The deposit sheet names the mint.
+  Evidence: on the simulator a web site was refused, testnut was added under a sloppy
+  spelling and stored canonically, chosen for deposits, and a deposit went there.
+  Library tests in `WalletLifecycleTests`. Removing a mint was not tried in the app.
 - **Where:** `App/CashuBootstrap.swift:12`.
 - **Problem:** `https://cashu.cz` is compiled in and is the only mint deposits can use.
   There is no screen to add or choose a mint.

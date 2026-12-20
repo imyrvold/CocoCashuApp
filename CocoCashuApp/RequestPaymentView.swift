@@ -57,7 +57,7 @@ struct RequestPaymentView: View {
 
                 Button("Create Request") { createRequest() }
                     .buttonStyle(.borderedProminent)
-                    .disabled(Int64(amountString) == nil)
+                    .disabled(WalletView.positiveAmount(amountString) == nil)
             }
         }
         .padding()
@@ -68,15 +68,15 @@ struct RequestPaymentView: View {
     }
 
     private func createRequest() {
-        guard let amount = Int64(amountString), amount > 0 else { return }
+        guard let amount = WalletView.positiveAmount(amountString) else { return }
         errorMessage = nil
 
         Task {
             // Name the mints WE hold, so the token the payer creates lands at a
-            // mint we can claim from. Fall back to the default mint on a fresh
+            // mint we can claim from. Fall back to the deposit mint on a fresh
             // wallet with no balances yet.
             let mints = wallet.mintBalances.map(\.url)
-            let requestMints = mints.isEmpty ? [CashuBootstrap.defaultMint.absoluteString] : mints
+            let requestMints = mints.isEmpty ? [WalletSession.shared.depositMint.absoluteString] : mints
 
             let request = PaymentRequest(
                 id: String(UUID().uuidString.prefix(8)).lowercased(),

@@ -3,6 +3,8 @@ import CocoCashuCore
 
 struct ImportWalletView: View {
     @Environment(\.dismiss) var dismiss
+    /// What replacing the wallet puts at risk (balance, deposits, tokens).
+    let stake: String
     @State private var wordsInput: String = ""
     @State private var errorMessage: String = ""
     @State private var showingConfirmation = false
@@ -25,7 +27,7 @@ struct ImportWalletView: View {
                                 .padding(.leading, 5)
                         }
                     
-                    Text("This will replace your current wallet. Make sure you have backed up any funds currently on this device!")
+                    Text("This replaces the wallet on this device. \(stake) Make sure its recovery phrase is written down first.")
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
@@ -34,7 +36,7 @@ struct ImportWalletView: View {
                     Button("Restore Wallet") {
                         validateAndConfirm()
                     }
-                    .disabled(wordsInput.count < 10)
+                    .disabled(words.count != 12)
                 }
                 
                 if !errorMessage.isEmpty {
@@ -45,28 +47,34 @@ struct ImportWalletView: View {
                 }
             }
             .navigationTitle("Import Wallet")
-            .alert("Replace Wallet?", isPresented: $showingConfirmation) {
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+            .alert("Replace this wallet?", isPresented: $showingConfirmation) {
                 Button("Cancel", role: .cancel) { }
                 Button("Replace", role: .destructive) {
                     performImport()
                 }
             } message: {
-                Text("This will delete the current wallet from this device and replace it with the imported seed. This action cannot be undone. The app will close — reopen it to load the imported wallet.")
+                Text("\(stake)\n\nThe current recovery phrase, tokens and history are deleted from this device and replaced by the imported wallet. Unless the current 12 words are written down, these funds cannot be recovered. The imported wallet's mints are then scanned for its funds.")
             }
         }
     }
     
-    private func validateAndConfirm() {
-        // clean input
-        let words = wordsInput.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+    private var words: [String] {
+        wordsInput.lowercased()
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
-        
+    }
+
+    private func validateAndConfirm() {
         guard words.count == 12 else {
             errorMessage = "Please enter exactly 12 words."
             return
         }
-        
+
         if SeedManager.shared.isValid(words) {
             errorMessage = ""
             showingConfirmation = true
@@ -74,29 +82,17 @@ struct ImportWalletView: View {
             errorMessage = "Invalid seed phrase. Checksum failed."
         }
     }
-    
+
     private func performImport() {
-        let words = wordsInput.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            
-        do {
-            // 1. Overwrite Keychain
-            try SeedManager.shared.saveToKeychain(phrase: words)
-
-            // 2. Wipe all state belonging to the OLD seed (proofs, counters,
-            // history). Keeping it would show the old balance against the new
-            // seed and keep the old derivation counters.
-            CashuBootstrap.resetStateForImportedSeed()
-
-            // 3. Terminate so next launch rebuilds the engine from the NEW seed.
-            // The running CocoBlindingEngine was initialized with the old seed and
-            // must not keep minting on it while BackupView shows the new phrase.
-            // (Same close-and-relaunch pattern as the reset buttons in BackupView.)
-            exit(0)
-
-        } catch {
-            errorMessage = "Failed to save to Keychain: \(error.localizedDescription)"
+        let words = self.words
+        Task {
+            guard await DeviceAuth.confirm(reason: "Authenticate to replace this wallet") else { return }
+            // The session closes the running wallet, swaps the seed and the
+            // files, opens the imported wallet and scans its mints. This sheet
+            // goes away with the old wallet's screens; the result is shown on
+            // the new wallet.
+            dismiss()
+            await WalletSession.shared.importSeed(words)
         }
     }
 }
