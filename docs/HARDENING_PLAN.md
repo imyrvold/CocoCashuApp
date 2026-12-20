@@ -130,6 +130,17 @@ The three that matter most:
 - Left in Phase 3: export-compliance answer, display name, minimum OS (decisions);
   NFC on real hardware; the destructive actions with Face ID on a real device.
 
+**2026-12-20 — ninth batch (Phase 4), library 0.12.0 and 0.13.0; app pinned to 0.13.0 (exact).**
+
+- Library: receive in Core with tests (4.1), dead code removed (4.5), dependencies
+  updated (4.7), version-01 keyset IDs verified and keysets cached by ID (4.8), a test
+  support target with the fake mint and a demo wallet (for 4.2), CI (4.3).
+  `swift test`: 144 passing.
+- App: UI tests on the demo wallet (4.2), `WalletView` split (4.4), CI (4.3), optional app
+  lock (4.8), documentation (4.9). 3 unit and 6 UI tests passing.
+- Left open: see 4.8 and 4.9, and the decisions and hardware checks listed under 3.3,
+  3.4 and 3.5.
+
 ---
 
 ## Phase 1 — Paths that can lose or strand funds
@@ -461,29 +472,48 @@ The three that matter most:
 ## Phase 4 — Tests, structure and upkeep
 
 ### 4.1 Mock mint and money-flow tests
-- [ ] Partly done: `FakeMint` plus tests for send, pay, restore, deposits, proof storage and error classification (2026-12-19: 89 tests in total). Still open: receive (`MintCoordinator` has no test target), `unblind` edge cases.
+- [x] Done (2026-12-20). Receive moved into the library core and is tested end to end on the
+  fake mint (`ReceiveTests`, 8 tests: both token formats, double receive, swap fee, lost
+  reply, unreachable mint, crafted tokens refused before any request). `unblind` edge cases
+  in `MintTrustTests` (signature count, keyset rotated between request and reply).
+  `swift test`: 144 passing.
 - No mock `MintAPI` exists, so `spend`, `createToken`, `reconcilePending`, receive,
   deposit and the restore loop have no tests. Build the mock first; items 1.1–1.5,
   1.7 and 2.2–2.5 each need a test on it.
 
 ### 4.2 App tests
-- [ ] Not started
+- [x] Done (2026-12-20). `-uiTestWallet` starts the app on a wallet of 1000 play sats in
+  memory on the library's fake mint: no seed, Keychain, wallet files or network. Six UI
+  tests (launch, deposit, send and take back, pay with fee and change, receive refusal,
+  mints) and three unit tests of the input rules. 18 of 18 over three local runs.
+  Not covered by UI tests: scanning, NFC, reset and import (those were checked by hand on
+  the simulator, see 3.1).
 - Both app test targets hold only Xcode templates. The UI tests launch the real app,
   create a real seed and contact live mints. Add a launch argument for a mock wallet.
 
 ### 4.3 Continuous integration
-- [ ] Not started
+- [x] Done (2026-12-20). GitHub Actions in both repositories, on every push and pull
+  request. Library: `swift test`. App: build for macOS, then unit and UI tests on an
+  iPhone simulator. Release builds stay with Xcode Cloud.
 - Neither repository has CI. Run `swift test` on the library and an app build on push.
 
 ### 4.4 Split `WalletView.swift`
-- [ ] Not started
+- [x] Done (2026-12-20). `WalletView.swift` is the main screen only (288 lines, from about
+  1200). `DepositSheets`, `SendSheet` and `ReceiveSheet` each hold their own state, error
+  and busy flag. Input tidying, clipboard handling and QR generation each exist once
+  (`WalletInput`, `Clipboard`, `TokenQRView.qrImage`). The token screen got explicit
+  buttons: "Keep for Later" was a cancel action that iOS 26 does not show as a button.
+  Evidence: the UI tests, written before the split, pass after it.
 - 829 lines, 22 state properties, five flows. Split into deposit, send and receive
   sheets with their own state; Send and Receive currently share one error and one
   processing flag. Merge the duplicated helpers (QR generation, copy with expiry,
   `cashu:` / `lightning:` stripping, amount parsing).
 
 ### 4.5 Remove dead and misleading code
-- [ ] Partly done (2026-12-12): `ProofService.spend` and `MintService.swap` removed. The rest is open.
+- [x] Done (2026-12-20). Removed from the library: the invoice-only mint path, unused DTOs
+  and helpers (`RealMintAPI.swift` 1016 to 771 lines), `Blinder`, `CounterService`,
+  `QuoteService` and the `Quote` model, plugins, `CashuManager.send`, events nothing
+  emitted, an empty file, leftover "FIX:" comments. From the app: `RestoreView` (in 3.1).
 - `ProofService.spend` (`Lib/CocoCashuCore/Services/ProofService.swift:63-85`) is public
   and fabricates a change proof with an empty secret. No callers; remove first.
 - Legacy invoice-only mint path, unused DTOs and helpers in `RealMintAPI.swift`, unused
@@ -498,12 +528,40 @@ The three that matter most:
   1.5 and 2.2 depend on telling them apart.
 
 ### 4.7 Dependencies
-- [ ] Not started
+- [x] Done (2026-12-20). `secp256k1.swift` 0.2.0 to 0.25.1 (only its C library is used) and
+  `BIP39` 1.0.1 to 1.0.2, both still pinned exactly. All protocol test vectors pass on the
+  new versions, and `testRecoveryPhraseStillGivesTheSameSeed` pins the phrase-to-seed
+  step against values computed independently, so an update cannot hand an existing user
+  a different wallet.
 - `secp256k1.swift` is pinned at 0.2.0; upstream is at 0.25.1. `BIP39` is pinned at
   1.0.1 because 1.0.2 changed its API. Plan an upgrade behind the existing vectors.
 
 ### 4.8 Carried over from the earlier plan
-- [ ] Not started
+- [ ] Mostly done (2026-12-20).
+  - Keyset IDs: version-01 IDs are now verified (keys, unit, fee rate, expiry). All three
+    mints in use had moved to version 01, so their active keysets were not being checked
+    at all. IDs of any other version are refused, including version 02, whose keys this
+    wallet cannot use. The derivation was confirmed against the 9 sat keysets those mints
+    serve; one is a test vector (`KeysetIdTests`). With every accepted ID verified
+    against its keys, separate pinning adds nothing and was not built.
+  - Keyset cache: keyed by mint and keyset ID. Signatures are unblinded with the keyset
+    their outputs were made for, fetched by ID if the mint has rotated since.
+  - DLEQ on received tokens: not added, on purpose. A received token is swapped at once
+    and the mint decides whether it is good; the signatures that come back are checked.
+  - App lock: optional, off by default (settings, "Require Authentication to Open").
+    Seen working on the simulator: turning it on, the prompt after returning from the
+    background and at a cold start, unlocking, turning it off. Not tried with Face ID or
+    VoiceOver on a device.
+  - Induced failures at a real mint (testnut, test sats): with the reply to a swap thrown
+    away after the mint ran it, 32 sats were parked and 31 came back on reconcile (1 sat
+    fee); with the reply to a payment thrown away, the payment settled with its change.
+  - Open, decisions: whether to REQUIRE a DLEQ proof on every signature a mint returns
+    (today it must verify if present; without one, signatures returned in the wrong order
+    cannot be detected). Certificate pinning: not practical with mints the user adds, so
+    proposed to drop. Data Protection entitlement: every wallet file is already written
+    with complete protection and the seed is "when unlocked, this device only"; the
+    entitlement would add a default for future files, but the entitlements file is shared
+    with the Mac build, where it does not apply, so it was left alone.
 - DLEQ check on received tokens, and a decision on requiring DLEQ.
 - Version-01 keyset ID verification and keyset pinning; the keyset cache is keyed by
   mint only.
@@ -511,7 +569,13 @@ The three that matter most:
 - Live test of melt and swap failure paths with induced timeouts.
 
 ### 4.9 Documentation, localisation, accessibility
-- [ ] Not started
+- [ ] Partly done (2026-12-20). `SECURITY_REMEDIATION_PLAN.md` is marked as a historical
+  record with its known stale points listed; `README.md` rewritten to match the app.
+  Accessibility labels added on the settings button, the amount fields, the token and
+  invoice QR codes. The one piece of logic that keyed on English text (the Pay sheet's
+  colour) uses a flag now. A string catalog is in the project.
+  Open: no translations, and strings built in code are not all in the catalog; a VoiceOver
+  pass on a device. The README says MIT, but the repository has no LICENSE file.
 - `SECURITY_REMEDIATION_PLAN.md` still describes the NDEF entitlement and
   `NFCNDEFReaderSession`, shows M8 unticked beside "34/34", and lists M2 and M3 as fixed
   where 2.13 and the `requestTokens` mint parameter say otherwise.

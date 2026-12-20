@@ -21,6 +21,9 @@ struct MeltView: View {
     
     @State private var invoice: String = ""
     @State private var statusMessage: String = ""
+    /// Whether `statusMessage` reports a payment that went through. (The
+    /// colour used to be chosen by looking for the word "Success" in the text.)
+    @State private var paymentSucceeded = false
     @State private var isProcessing = false
     @State private var amountToPay: Int64? = nil
     @State private var showingScanner = false
@@ -95,7 +98,7 @@ struct MeltView: View {
                 if !statusMessage.isEmpty {
                     Section {
                         Text(statusMessage)
-                            .foregroundStyle(statusMessage.contains("Success") ? .green : .orange)
+                            .foregroundStyle(paymentSucceeded ? .green : .orange)
                     }
                 }
                 
@@ -184,6 +187,7 @@ struct MeltView: View {
             switch result {
             case .paid:
                 statusMessage = "Success! Payment sent."
+                paymentSucceeded = true
                 isProcessing = false
                 // Auto-close after short delay
                 try? await Task.sleep(nanoseconds: 1_500_000_000)

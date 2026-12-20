@@ -66,10 +66,51 @@ struct CocoCashuAppApp: App {
                 }
             }
             .animation(.easeOut(duration: 0.15), value: scenePhase)
+            #if os(macOS)
+            // The Mac has no cover window (see PrivacyShield): with the app
+            // lock on, the wallet is covered here until the owner authenticates.
+            .overlay {
+                if AppLock.shared.isLocked {
+                    ZStack {
+                        Rectangle().fill(.regularMaterial)
+                        LockedContent()
+                    }
+                    .ignoresSafeArea()
+                    .task { AppLock.shared.promptIfDue() }
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { AppLock.shared.lockIfEnabled() }
+            }
+            #endif
         }
         .alwaysOpenAtLaunch()
     }
 
+}
+
+/// What the cover shows: the app's mark, and an Unlock button while the app
+/// lock is holding it closed.
+struct LockedContent: View {
+    private var lock: AppLock { AppLock.shared }
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Image(systemName: "bitcoinsign.circle.fill")
+                .font(.system(size: 56))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            if lock.isLocked {
+                Text("Wallet locked")
+                    .font(.headline)
+                Button("Unlock") {
+                    Task { await lock.unlock() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(lock.isAuthenticating)
+            }
+        }
+    }
 }
 
 private extension Scene {

@@ -1,5 +1,31 @@
 # Security Remediation Plan — CocoCashuApp + CocoCashuSwift
 
+> **Historical document (note added 2026-12-20).** This is the record of the
+> July 2026 audit and what was done about it then. It is not kept up to date.
+> The current state of the wallet, including later findings in the same areas,
+> is in [`docs/HARDENING_PLAN.md`](docs/HARDENING_PLAN.md). Where the two
+> disagree, that document is right. Known points where the text below no
+> longer describes the code:
+>
+> - **NFC** (section "Token exchange: QR + NFC"): the app no longer uses
+>   `NFCNDEFReaderSession` or the `NDEF` entitlement value. App Store validation
+>   rejects `NDEF`, so the entitlement is `TAG` only and NFC goes through
+>   `NFCTagReaderSession` (hardening plan 3.5).
+> - **M2** (privacy screen): the first fix was an overlay on the root view,
+>   which did not cover sheets. The cover is now its own window (hardening
+>   plan 2.13).
+> - **M3** (`mint:` parameter): `requestTokens` ignored its mint when this was
+>   ticked; fixed later with the deposit rework (hardening plan 1.2, 1.4).
+> - **M8** shows an unticked box beside a summary of 34 / 34. The fix was made
+>   (keysets cached per mint), and has since gone further: keysets are cached
+>   per mint and keyset ID, and signatures are unblinded with the keyset their
+>   outputs were made for (hardening plan 4.8).
+> - **H7** (keyset ID integrity): only version-00 IDs were checked. Version-01
+>   IDs, which the mints in use have since moved to, are checked from library
+>   0.12.0 on.
+> - The test count (11) and the file and type names (`MintCoordinator`,
+>   `CashuBootstrap.saveWallet`, and others) are those of July 2026.
+
 Tracking document for the security audit conducted 2026-07-18. Findings span two
 repositories:
 

@@ -14,6 +14,7 @@ struct BackupView: View {
     @State private var showResetConfirm = false
     @State private var showClearConfirm = false
     @State private var customMintURL = ""
+    @State private var appLockOn = AppLock.shared.isEnabled
     @Environment(\.scenePhase) private var scenePhase
     let wallet: ObservableWallet
 
@@ -132,6 +133,20 @@ struct BackupView: View {
                 Text("Scans every mint this wallet knows (the default mint and any mint you hold funds at) for tokens derived from your seed that are not on this device. If you held funds at another mint before restoring, enter its URL above so it gets scanned too.")
             }
             
+            Section {
+                Toggle("Require Authentication to Open", isOn: Binding(
+                    get: { appLockOn },
+                    set: { wanted in
+                        appLockOn = wanted
+                        // Authenticates first; the switch falls back if that fails.
+                        Task { appLockOn = await AppLock.shared.setEnabled(wanted) }
+                    }))
+            } header: {
+                Text("App Lock")
+            } footer: {
+                Text("Asks for Face ID, Touch ID or the passcode when the app is opened and when it comes back from the background.")
+            }
+
             Section {
                 NavigationLink {
                     MintsView(wallet: wallet)
