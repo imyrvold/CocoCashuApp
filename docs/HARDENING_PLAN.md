@@ -117,8 +117,8 @@ The three that matter most:
 - Checked on an iPhone 17 the same day: the privacy cover over an open sheet (2.13),
   the Pay sheet reading an upper-case `lightning:` invoice and showing the fee (2.8,
   2.9, without paying), and the unfamiliar-mint prompt with a test-mint token (2.12).
-- Phase 2 is done. Still not done on a real mint: an actual Lightning payment with
-  the new change-output code (2.5).
+- Phase 2 is done. A real Lightning payment with the new change-output code (2.5)
+  was made the same day and its change came back in full.
 
 ---
 
@@ -270,7 +270,7 @@ The three that matter most:
 - **Fix:** decode `unit`, choose the active sat keyset, and reject non-sat tokens.
 
 ### 2.5 Melt change outputs do not follow NUT-08 (reported)
-- [x] Done (2026-12-20, library 0.9.0). Paying sends enough blank outputs for the largest possible change and includes the mint's input fee when reserving; the fixed 3-sat margin is removed, so a whole balance can be paid out. Tests: `testAllChangeComesBackWhenTheFeeIsLowerThanReserved`, `testWholeBalanceCanBePaidOut`. Tested against `FakeMint` only: no Lightning payment has been made with this code on a real mint.
+- [x] Done (2026-12-20, library 0.9.0). Paying sends enough blank outputs for the largest possible change and includes the mint's input fee when reserving; the fixed 3-sat margin is removed, so a whole balance can be paid out. Tests: `testAllChangeComesBackWhenTheFeeIsLowerThanReserved`, `testWholeBalanceCanBePaidOut`. Also run for real on 2026-12-20: a 5-sat invoice from another wallet was paid from cashu.cz on an iPhone 17; the mint reserved 5 sats for fees, charged 1, and the other 4 came back as change (balance 82 → 76).
 - **Where:** `Lib/CocoCashuCore/Services/MintService.swift:113-116`.
 - **Problem:** the number of blank outputs is taken from the estimated change. If the
   real fee is lower, the mint may need more outputs than it was given and the excess is
